@@ -12,8 +12,8 @@ import { patch } from './patch.js';
   let tab = saved.tab || 'queue';
   /** My Vibe's settings are unfolded under the quick buttons. */
   let waveOpen = !!saved.waveOpen;
-  const saveView = () => vscode.setState({ tab, waveOpen });
-  let searchQuery = '';
+  let searchQuery = saved.searchQuery || '';
+  const saveView = () => vscode.setState({ tab, waveOpen, searchQuery });
   /** @type {any} */
   let state = { signedOut: false, account: null, current: null, queue: [], index: -1, playlists: [], searchResults: [], source: '', liked: false, error: null };
   let currentTrackId = null;
@@ -407,6 +407,7 @@ import { patch } from './patch.js';
     const q = /** @type {HTMLInputElement} */ (document.getElementById('q')).value.trim();
     if (!q) return;
     searchQuery = q;
+    saveView();
     vscode.postMessage({ type: 'search', query: q });
   });
 

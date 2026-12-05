@@ -34,10 +34,13 @@ async function workbench() {
   return found;
 }
 
-/** The wrapper page of the player view in the sidebar (not the service worker). */
+/**
+ * The wrapper page of the player view in the sidebar (not the service worker). It is found by the
+ * extension: a page VS Code creates again after the panel was hidden has no purpose=webviewView.
+ */
 async function playerView() {
   const found = (await targets()).find(
-    (t) => t.type !== 'service_worker' && (t.url || '').startsWith('vscode-webview://') && (t.url || '').includes('index.html') && (t.url || '').includes('purpose=webviewView') && t.webSocketDebuggerUrl,
+    (t) => t.type !== 'service_worker' && (t.url || '').startsWith('vscode-webview://') && (t.url || '').includes('index.html') && (t.url || '').includes('extensionId=entro.vscode-yandex-music') && t.webSocketDebuggerUrl,
   );
   if (!found) throw new Error('player view not found');
   return found;

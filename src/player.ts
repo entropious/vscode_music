@@ -307,23 +307,37 @@ export class Player implements vscode.WebviewViewProvider, vscode.Disposable {
 
   // ---------------------------------------------------------------- webview
 
+  /**
+   * Called each time the panel is shown after its webview was disposed: on macOS the page is not
+   * kept while the panel is hidden (see `retainContextWhenHidden` in extension.ts), so every
+   * showing gets a fresh page, which asks for the state with 'ready'.
+   */
   resolveWebviewView(view: vscode.WebviewView): void {
     this.view = view;
     this.viewReady = new Promise((r) => (this.resolveReady = r));
     const media = vscode.Uri.joinPath(this.extensionUri, 'media');
     view.webview.options = { enableScripts: true, localResourceRoots: [media] };
     view.webview.html = this.html(view.webview, media);
-    this.disposables.push(
+    const listeners: vscode.Disposable[] = [
       view.webview.onDidReceiveMessage((m) => this.onMessage(m)),
-      // The page stays alive while the panel is hidden (it may be playing), so it is told to stop animating.
+      // Where the page is kept while the panel is hidden (it may be playing), it is told to stop animating.
       view.onDidChangeVisibility(() => this.post({ type: 'visibility', visible: view.visible })),
+    ];
+    const subscription = { dispose: () => listeners.forEach((d) => d.dispose()) };
+    this.disposables.push(subscription);
+    listeners.push(
       view.onDidDispose(() => {
-        this.view = undefined;
-        this.viewReady = undefined;
+        subscription.dispose();
+        this.disposables.splice(this.disposables.indexOf(subscription), 1);
+        // A page that is gone can't play or have been clicked: the audio it held stops with it.
         this.unlocked = false;
         if (!this.remote) {
           this.core.audioUnlocked = false;
           this.core.releaseAudio();
+        }
+        if (this.view === view) {
+          this.view = undefined;
+          this.viewReady = undefined;
         }
       }),
     );
@@ -381,6 +395,8 @@ export class Player implements vscode.WebviewViewProvider, vscode.Disposable {
         case 'ready':
           this.resolveReady?.();
           this.post({ type: 'volume', value: this.volume() });
+          // A new page starts with this window's volume; a remote's is sent again by pushState.
+          this.remoteVolume = undefined;
           this.pushState();
           if (!this.core.accountChecked) {
             void this.refreshAccount();

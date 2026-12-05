@@ -54,7 +54,7 @@ body { position: relative; }
 .now-bg .blob-a { left: 45%; top: -40%; width: 90%; height: 120%; }
 .now-bg .blob-b { left: -30%; top: 30%; width: 80%; height: 110%; }
 .now-bg .shade { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(6, 7, 10, .35) 0%, rgba(6, 7, 10, .2) 40%, rgba(6, 7, 10, .62) 100%); }
-/* A hidden panel keeps its page (it may be playing the music), but nothing in it moves. */
+/* Where a hidden panel keeps its page (it may be playing the music), nothing in it moves. */
 body.hidden-view *, body.hidden-view *::before, body.hidden-view *::after { animation-play-state: paused !important; }
 /* Over the cover's colors the card is dark in any theme, so its text and controls are light. */
 .card.now.art-bg { background: transparent; border-color: rgba(255, 255, 255, .12); color: #fff;

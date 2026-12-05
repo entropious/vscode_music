@@ -212,7 +212,9 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
 
   context.subscriptions.push(
     player,
-    vscode.window.registerWebviewViewProvider(Player.viewId, player, { webviewOptions: { retainContextWhenHidden: true } }),
+    // Elsewhere the music plays in the panel's <audio>, so its page has to outlive a hidden panel.
+    // On macOS it plays in the service, and a hidden panel's page is unloaded to free its renderer.
+    vscode.window.registerWebviewViewProvider(Player.viewId, player, { webviewOptions: { retainContextWhenHidden: !service } }),
     auth.onDidChange(() => void onTokenChanged().catch(() => undefined)),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration('yandexMusic')) {
