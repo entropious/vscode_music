@@ -233,14 +233,15 @@ class GeniusVideos {
 /**
  * A song's official video found by searching YouTube itself, through the InnerTube API its web
  * page uses, which wants no key. Of the first results the first is taken whose channel is the
- * artist's (YouTube's "verified artist" badge, a VEVO channel, or a verified channel named as the
- * artist), whose title holds the song's title and none of the words of lyric, live, audio, cover
+ * artist's (YouTube's "verified artist" badge, a VEVO channel, a verified channel named as the
+ * artist, or a channel named after the artist whose video is called official), whose title holds the song's title and none of the words of lyric, live, audio, cover
  * and the like uploads, and whose length is near the track's: a clip may run longer, with an intro
  * or an outro.
  */
 class YouTubeSearch {
   private readonly cache = new Cache<string | undefined>();
-  private static readonly UNWANTED = /\b(lyrics?|live|audio|cover|karaoke|visuali[sz]er|slowed|sped|remix|instrumental|unofficial|fan|reaction|teaser|trailer|behind)\b|текст|концерт|аудио|кавер|караоке|пароди|лайв|выступлен/i;
+  private static readonly OFFICIAL = /official\s+(music\s+)?video|официальн\S*\s+(клип|видео)/i;
+  private static readonly UNWANTED =/\b(lyrics?|live|audio|cover|karaoke|visuali[sz]er|slowed|sped|remix|instrumental|unofficial|fan|reaction|teaser|trailer|behind)\b|текст|концерт|аудио|кавер|караоке|пароди|лайв|выступлен/i;
 
   youtubeId(artist: string, title: string, seconds?: number): Promise<string | undefined> {
     return this.cache.get(`${artist}\n${title}`, async () => {
@@ -286,8 +287,14 @@ class YouTubeSearch {
       const channel = String(v.ownerText?.runs?.[0]?.text ?? '');
       const badges: string[] = (v.ownerBadges ?? []).map((b: any) => String(b.metadataBadgeRenderer?.style ?? ''));
       const verified = badges.some((b) => b.startsWith('BADGE_STYLE_TYPE_VERIFIED'));
+      // A channel without a badge passes when it is named after the artist and calls the video
+      // official: "КРОУ CROW" with "КРОУ - Миру -мир (official video)".
+      const named = !!by && (plain(channel) === by || plain(channel).startsWith(`${by} `));
       const own =
-        badges.includes('BADGE_STYLE_TYPE_VERIFIED_ARTIST') || /vevo$/i.test(channel.replace(/\s+/g, '')) || (verified && !!by && plain(channel).replace(/ /g, '') === by.replace(/ /g, ''));
+        badges.includes('BADGE_STYLE_TYPE_VERIFIED_ARTIST') ||
+        /vevo$/i.test(channel.replace(/\s+/g, '')) ||
+        (verified && !!by && plain(channel).replace(/ /g, '') === by.replace(/ /g, '')) ||
+        (named && YouTubeSearch.OFFICIAL.test(name));
       if (!own || !t || !plain(name).includes(t) || YouTubeSearch.UNWANTED.test(rest(name))) {
         continue;
       }
