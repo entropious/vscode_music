@@ -14,6 +14,8 @@ const BREW = ['/opt/homebrew/bin/brew', '/usr/local/bin/brew'];
 const YT_DLP = ['/opt/homebrew/bin/yt-dlp', '/usr/local/bin/yt-dlp', `${process.env.HOME ?? ''}/.local/bin/yt-dlp`];
 /** The Genius API token in VS Code's secret storage; the player service keeps its own copy in the login keychain. */
 const GENIUS_SECRET = 'geniusToken';
+/** The IQAir API key for the remote's air quality, kept the same way. */
+const IQAIR_SECRET = 'iqairKey';
 
 export interface ExtensionApi {
   player: Player;
@@ -52,6 +54,9 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
         motionCovers: config().get<boolean>('remote.motionCovers', true),
         musicVideos: config().get<boolean>('remote.musicVideos', true),
         geniusToken: await context.secrets.get(GENIUS_SECRET),
+        weather: config().get<boolean>('remote.weather', true),
+        weatherLocation: config().get<string>('remote.weatherLocation', '').trim() || undefined,
+        iqairKey: await context.secrets.get(IQAIR_SECRET),
       }),
     );
     const s = service;
@@ -98,6 +103,30 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
     await (token.trim() ? context.secrets.store(GENIUS_SECRET, token.trim()) : context.secrets.delete(GENIUS_SECRET));
     await service?.sendSettings();
     vscode.window.showInformationMessage(token.trim() ? 'Genius token saved.' : 'Genius token removed.');
+  };
+
+  /**
+   * Keeps an IQAir API key, which the player service takes the air quality by the remote's clock
+   * from the nearest IQAir station with; without it the AQI comes from Open-Meteo's model.
+   */
+  const setIqairKey = async () => {
+    if (process.platform !== 'darwin') {
+      vscode.window.showInformationMessage('The weather and the air are shown by the fullscreen remote, which runs on macOS.');
+      return;
+    }
+    const key = await vscode.window.showInputBox({
+      title: 'IQAir API Key',
+      prompt: 'A key of the free Community plan at dashboard.iqair.com. The fullscreen remote shows the AQI of the nearest IQAir station with it, instead of Open-Meteo\'s. Leave empty to remove it.',
+      password: true,
+      ignoreFocusOut: true,
+      validateInput: (v) => (!v || /^[\w-]+$/.test(v.trim()) ? undefined : 'A key has only letters, digits, _ and -.'),
+    });
+    if (key === undefined) {
+      return;
+    }
+    await (key.trim() ? context.secrets.store(IQAIR_SECRET, key.trim()) : context.secrets.delete(IQAIR_SECRET));
+    await service?.sendSettings();
+    vscode.window.showInformationMessage(key.trim() ? 'IQAir key saved.' : 'IQAir key removed.');
   };
 
   /** The version of the extension the installed remote came with (see remote/scripts/build-app.sh). */
@@ -275,6 +304,7 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
     vscode.commands.registerCommand('yandexMusic.openRemote', guard(openRemote)),
     vscode.commands.registerCommand('yandexMusic.installRemote', guard(installRemote)),
     vscode.commands.registerCommand('yandexMusic.setGeniusToken', guard(setGeniusToken)),
+    vscode.commands.registerCommand('yandexMusic.setIqairKey', guard(setIqairKey)),
     vscode.commands.registerCommand('yandexMusic.showCard', () => vscode.commands.executeCommand('workbench.action.showHover')),
     vscode.commands.registerCommand('yandexMusic.playPause', guard(() => player.playPause())),
     vscode.commands.registerCommand('yandexMusic.next', guard(() => player.next())),

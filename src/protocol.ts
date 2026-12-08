@@ -4,6 +4,7 @@ import type * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
 import type { PlaybackStatus, RemoteMethod, SharedState } from './core';
+import type { Weather } from './weather';
 
 /**
  * Version of the messages between windows and the service. A service serves any window that
@@ -42,6 +43,12 @@ export interface ServiceSettings {
   musicVideos?: boolean;
   /** Genius's API token, to look up music videos on Genius too. */
   geniusToken?: string;
+  /** For the fullscreen remote: the weather and the air by the clock; on unless a window says otherwise. */
+  weather?: boolean;
+  /** The weather's place, "lat,lon"; empty for the place Yandex finds by the IP address. */
+  weatherLocation?: string;
+  /** IQAir's API key, for the air quality of the nearest IQAir station instead of Open-Meteo's model. */
+  iqairKey?: string;
 }
 
 /** Messages between windows and the leader window or the service, one JSON object per line. */
@@ -71,7 +78,9 @@ export type Message =
   /** The window that started the service hands over its queue; the service takes it if it has none. */
   | { type: 'adopt'; state: SharedState; status: PlaybackStatus }
   /** The service passes a message on to the windows, shown by the focused one. */
-  | { type: 'notice'; text: string };
+  | { type: 'notice'; text: string }
+  /** The weather by the fullscreen remote's clock, sent to the remotes that ask for visuals; none when it was turned off. */
+  | { type: 'weather'; weather?: Weather };
 
 /**
  * Fingerprint of the service's code, so a window can tell a service of another build: service.js

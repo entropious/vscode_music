@@ -133,7 +133,7 @@ video comes to the front at once, also after the app is restarted.
 Next to the title, the album's genre starts that genre's radio. Videos and the
 genre are looked up only while the remote's window is open and in sight, not
 minimized or hidden. For the music videos the track's artist and title go to the
-iTunes Search API, Wikidata and, once you give the extension a token, Genius,
+iTunes Search API, Wikidata, YouTube's search and, once you give the extension a token, Genius,
 which knows the most of them: create an API client at
 [genius.com/api-clients](https://genius.com/api-clients), generate its Client
 Access Token and enter it with **Yandex Music: Set Genius Token for Music
@@ -144,6 +144,21 @@ music.apple.com. Turn these off with
 `yandexMusic.remote.musicVideos` and `yandexMusic.remote.motionCovers`. With
 reduced motion turned on in macOS,
 the remote plays no videos.
+
+**Weather.** Next to the clock the remote shows the weather now and the air
+quality: the sky and the temperature from [Yandex Weather](https://yandex.ru/pogoda),
+and the US AQI with a dot of its level's color, from [Open-Meteo](https://open-meteo.com)'s
+air quality model, or from the nearest [IQAir](https://www.iqair.com) station once
+you enter an IQAir API key (the free Community plan at
+[dashboard.iqair.com](https://dashboard.iqair.com)) with **Yandex Music: Set IQAir
+Key for Air Quality**. Hover over it for the place, the feel and where the AQI comes
+from. The place is the one Yandex finds by your IP address, unless you set
+`yandexMusic.remote.weatherLocation` to `latitude,longitude`. The weather is fetched
+every quarter of an hour while the remote's window is in sight; turn it off with
+`yandexMusic.remote.weather`.
+
+**Sleep.** On macOS the music pauses when the Mac goes to sleep and when you
+close the lid, unless an external display keeps the Mac awake with the lid closed.
 
 ## AI-generated music
 
@@ -164,8 +179,10 @@ off with `yandexMusic.aiLabels`.
 | `yandexMusic.quality` | `high` | `high` picks the highest MP3 bitrate available, `low` the lowest. |
 | `yandexMusic.volume` | `0.7` | Volume, 0–1. |
 | `yandexMusic.aiLabels` | `true` | Mark tracks that Yandex Music labels as AI-generated. |
-| `yandexMusic.remote.musicVideos` | `true` | Fullscreen remote: music videos, silent, from the iTunes Store and YouTube via Wikidata and Genius. |
+| `yandexMusic.remote.musicVideos` | `true` | Fullscreen remote: music videos, silent, from the iTunes Store and YouTube via Wikidata, Genius and YouTube's search. |
 | `yandexMusic.remote.motionCovers` | `true` | Fullscreen remote: Apple Music's motion covers and artists' videos for tracks without a video. |
+| `yandexMusic.remote.weather` | `true` | Fullscreen remote: the weather and the air quality by the clock. |
+| `yandexMusic.remote.weatherLocation` | `""` | Fullscreen remote: the weather's place as `latitude,longitude`; empty for the place found by your IP address. |
 
 Source code, issues and building instructions are on
 [GitHub](https://github.com/entropious/vscode_music); see

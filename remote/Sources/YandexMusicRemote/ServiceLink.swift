@@ -30,6 +30,7 @@ private struct Incoming: Decodable {
     let state: SharedState?
     let status: PlaybackStatus?
     let text: String?
+    let weather: WeatherInfo?
 }
 
 /// Keeps the app attached to the player service: finds its socket, attaches as a remote, passes
@@ -52,6 +53,8 @@ final class ServiceLink {
     var onState: (SharedState, JSON) -> Void = { _, _ in }
     var onStatus: (PlaybackStatus) -> Void = { _ in }
     var onNotice: (String) -> Void = { _ in }
+    /// The weather by the clock; nil when the user turned it off.
+    var onWeather: (WeatherInfo?) -> Void = { _ in }
 
     private(set) var state: LinkState = .starting
     /// The connected socket's file descriptor, -1 when there is none.
@@ -254,6 +257,8 @@ final class ServiceLink {
             if let status = message.status { onStatus(status) }
         case "notice":
             if let text = message.text { onNotice(text) }
+        case "weather":
+            onWeather(message.weather)
         case "outdated":
             setLink(.outdated)
         case "result":

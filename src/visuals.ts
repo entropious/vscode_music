@@ -231,6 +231,85 @@ class GeniusVideos {
 }
 
 /**
+ * A song's official video found by searching YouTube itself, through the InnerTube API its web
+ * page uses, which wants no key. Of the first results the first is taken whose channel is the
+ * artist's (YouTube's "verified artist" badge, a VEVO channel, or a verified channel named as the
+ * artist), whose title holds the song's title and none of the words of lyric, live, audio, cover
+ * and the like uploads, and whose length is near the track's: a clip may run longer, with an intro
+ * or an outro.
+ */
+class YouTubeSearch {
+  private readonly cache = new Cache<string | undefined>();
+  private static readonly UNWANTED = /\b(lyrics?|live|audio|cover|karaoke|visuali[sz]er|slowed|sped|remix|instrumental|unofficial|fan|reaction|teaser|trailer|behind)\b|текст|концерт|аудио|кавер|караоке|пароди|лайв|выступлен/i;
+
+  youtubeId(artist: string, title: string, seconds?: number): Promise<string | undefined> {
+    return this.cache.get(`${artist}\n${title}`, async () => {
+      const res = await fetch('https://www.youtube.com/youtubei/v1/search?prettyPrint=false', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)' },
+        body: JSON.stringify({
+          context: { client: { clientName: 'WEB', clientVersion: '2.20261201.00.00', hl: 'en', gl: 'US' } },
+          query: `${artist} ${title} official video`,
+          params: 'EgIQAQ%3D%3D', // videos only
+        }),
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+      if (!res.ok) {
+        throw new Error(`YouTube search answered ${res.status}`);
+      }
+      const videos: any[] = [];
+      const collect = (node: any) => {
+        if (Array.isArray(node)) {
+          node.forEach(collect);
+        } else if (node && typeof node === 'object') {
+          if (node.videoRenderer) {
+            videos.push(node.videoRenderer);
+          } else {
+            Object.values(node).forEach(collect);
+          }
+        }
+      };
+      collect(await res.json());
+      return YouTubeSearch.pick(videos.slice(0, 10), artist, title, seconds);
+    });
+  }
+
+  /** The first of the search's videos that passes for the song's official video. */
+  static pick(videos: any[], artist: string, title: string, seconds?: number): string | undefined {
+    const t = plain(title);
+    const by = plain(artist);
+    // Words of the title itself ("Live Forever") don't count against a video.
+    const titleWords = new Set(t.split(' '));
+    const rest = (name: string) => plain(name).split(' ').filter((w) => !titleWords.has(w)).join(' ');
+    for (const v of videos) {
+      const name = String(v.title?.runs?.map((r: any) => r.text).join('') ?? v.title?.simpleText ?? '');
+      const channel = String(v.ownerText?.runs?.[0]?.text ?? '');
+      const badges: string[] = (v.ownerBadges ?? []).map((b: any) => String(b.metadataBadgeRenderer?.style ?? ''));
+      const verified = badges.some((b) => b.startsWith('BADGE_STYLE_TYPE_VERIFIED'));
+      const own =
+        badges.includes('BADGE_STYLE_TYPE_VERIFIED_ARTIST') || /vevo$/i.test(channel.replace(/\s+/g, '')) || (verified && !!by && plain(channel).replace(/ /g, '') === by.replace(/ /g, ''));
+      if (!own || !t || !plain(name).includes(t) || YouTubeSearch.UNWANTED.test(rest(name))) {
+        continue;
+      }
+      const length = YouTubeSearch.seconds(String(v.lengthText?.simpleText ?? ''));
+      if (seconds && length !== undefined && (length < seconds - 10 || length > seconds + 120)) {
+        continue;
+      }
+      return typeof v.videoId === 'string' ? v.videoId : undefined;
+    }
+    return undefined;
+  }
+
+  /** "4:23" or "1:02:03" in seconds. */
+  private static seconds(text: string): number | undefined {
+    if (!/^\d+(:\d{2})+$/.test(text)) {
+      return undefined;
+    }
+    return text.split(':').reduce((sum, part) => sum * 60 + Number(part), 0);
+  }
+}
+
+/**
  * Looks up a track's visuals in Yandex Music and, as the user allows, Apple Music, the iTunes
  * Store, Wikidata and Genius. Each source reports as soon as it answers; a source that fails
  * is left out.
@@ -245,6 +324,7 @@ export class VisualsLookup {
   private readonly appleVideos = new AppleMusicVideos();
   private readonly wikidata = new WikidataVideos();
   private readonly genius = new GeniusVideos();
+  private readonly youtubeSearch = new YouTubeSearch();
   private readonly youtube = new YouTubeCheck();
 
   constructor(client: () => Promise<YandexMusicClient>, options: () => VisualsOptions, log: Logger) {
@@ -306,6 +386,17 @@ export class VisualsLookup {
           },
         ]);
       }
+      tasks.push([
+        'YouTube search',
+        async () => {
+          const seconds = track.durationMs ? track.durationMs / 1000 : undefined;
+          const id = await video(await this.youtubeSearch.youtubeId(artist.name, track.title, seconds));
+          // Wikidata's and Genius's links come first: they name the video, the search guesses it.
+          if (!found.youtubeId) {
+            add({ youtubeId: id });
+          }
+        },
+      ]);
     }
     await Promise.all(tasks.map(([name, task]) => task().catch((e) => this.log.debug(`visuals: ${name} of ${track.id}: ${e instanceof Error ? e.message : String(e)}`))));
   }

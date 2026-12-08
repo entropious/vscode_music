@@ -12,4 +12,6 @@ screenshots/
 !.probe/avplayer-check.js
 !.probe/service-check.js
 !.probe/jxa.js
+!.probe/weather-check.js
+!.probe/youtube-search-check.js
 .claude/

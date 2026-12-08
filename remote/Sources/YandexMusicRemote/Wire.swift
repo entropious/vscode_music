@@ -251,3 +251,19 @@ func coverURL(_ uri: String?, _ size: Int) -> URL? {
     let sized = uri.replacingOccurrences(of: "%%", with: "\(size)x\(size)")
     return URL(string: sized.hasPrefix("http") ? sized : "https://\(sized)")
 }
+
+/// The weather by the clock, `Weather` in `src/weather.ts`; the service sends it while the window is seen.
+struct WeatherInfo: Codable, Sendable, Equatable {
+    let place: String
+    let temperature: Int
+    let feelsLike: Int
+    let description: String
+    /// clear, partly, cloudy, overcast, rain, downpour, storm, snow, sleet or fog; kept as text, so a
+    /// new kind from a newer service still decodes.
+    let sky: String
+    let night: Bool
+    let aqi: Int?
+    let airSource: String?
+    /// Epoch milliseconds.
+    let updatedAt: Double
+}

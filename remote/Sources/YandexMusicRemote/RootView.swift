@@ -148,6 +148,7 @@ struct TopBar: View {
         // The pills sit halfway between the clock and the buttons on the right.
         HStack(alignment: .top, spacing: 0) {
             ClockView(size: metrics.clock)
+            WeatherView(size: metrics.clock)
             Spacer(minLength: 16)
             pills
             Spacer(minLength: 16)

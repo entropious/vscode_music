@@ -7,6 +7,8 @@
 // command; {type:"ended"} when a track plays to the end,
 // {type:"error", message}, {type:"remote", command, position?} when a media key or the system's
 // Now Playing controls are used (command: play, pause, toggle, next, previous, seek).
+// {type:"power", event} when the music was paused because the Mac goes to sleep or its lid was
+// closed (event: sleep, lid).
 // Exits when stdin closes, so it never outlives the service that started it.
 
 ObjC.import('Foundation');
@@ -143,6 +145,46 @@ function handle(command) {
   startTicking();
 }
 
+/**
+ * Whether the lid is closed and that puts the Mac to sleep, as the power manager tells `ioreg`:
+ * with an external display (clamshell mode) a closed lid doesn't, and the music goes on.
+ */
+function lidClosed() {
+  try {
+    const task = $.NSTask.alloc.init;
+    task.launchPath = '/usr/sbin/ioreg';
+    task.arguments = $(['-r', '-k', 'AppleClamshellState', '-d', '1']);
+    const pipe = $.NSPipe.pipe;
+    task.standardOutput = pipe;
+    task.launch;
+    const data = pipe.fileHandleForReading.readDataToEndOfFile;
+    task.waitUntilExit;
+    const out = ObjC.unwrap($.NSString.alloc.initWithDataEncoding(data, $.NSUTF8StringEncoding)) || '';
+    return /"AppleClamshellState" = Yes/.test(out) && !/"AppleClamshellCausesSleep" = No/.test(out);
+  } catch (e) {
+    return false;
+  }
+}
+
+/**
+ * Pauses the music for the system: before the Mac sleeps, so it doesn't wake up playing, and when
+ * the lid is closed, since the Mac may stay awake for a while after that (or for good, when
+ * something holds it awake) with the music still playing. The service learns it from the status.
+ */
+function pauseFor(reason) {
+  if (Number(player.timeControlStatus) === 0 && Number(player.rate) === 0) {
+    return;
+  }
+  player.pause;
+  const s = status();
+  s.playing = false;
+  s.buffering = false;
+  send(s);
+  send({ type: 'power', event: reason });
+  publishNowPlaying();
+  startTicking();
+}
+
 /** A target for a media key or Now Playing control: reports it to the service. */
 function remote(name, event) {
   const message = { type: 'remote', command: name };
@@ -203,6 +245,31 @@ ObjC.registerSubclass({
     'onNext:': { types: ['long', ['id']], implementation: (event) => remote('next', event) },
     'onPrevious:': { types: ['long', ['id']], implementation: (event) => remote('previous', event) },
     'onSeek:': { types: ['long', ['id']], implementation: (event) => remote('seek', event) },
+    'onWillSleep:': {
+      types: ['void', ['id']],
+      implementation: function () {
+        pauseFor('sleep');
+      },
+    },
+    'onScreensSlept:': {
+      types: ['void', ['id']],
+      implementation: function () {
+        if (lidClosed()) {
+          pauseFor('lid');
+        } else {
+          // The power manager may report the lid a moment after the display goes dark.
+          $.NSTimer.scheduledTimerWithTimeIntervalTargetSelectorUserInfoRepeats(1.5, controller, 'onLidCheck:', $(), false);
+        }
+      },
+    },
+    'onLidCheck:': {
+      types: ['void', ['id']],
+      implementation: function () {
+        if (lidClosed()) {
+          pauseFor('lid');
+        }
+      },
+    },
     'onEnd:': {
       types: ['void', ['id']],
       implementation: function () {
@@ -233,6 +300,11 @@ function run() {
     command.addTargetAction(controller, targets[name]);
   }
   center.addObserverSelectorNameObject(controller, 'onInput:', $.NSFileHandleReadCompletionNotification, stdin);
+  // Sleep and the displays going dark are posted to the workspace's own center. The names are the
+  // constants' values, spelled out in case the bridge lacks the constants.
+  const workspace = $.NSWorkspace.sharedWorkspace.notificationCenter;
+  workspace.addObserverSelectorNameObject(controller, 'onWillSleep:', $('NSWorkspaceWillSleepNotification'), $());
+  workspace.addObserverSelectorNameObject(controller, 'onScreensSlept:', $('NSWorkspaceScreensDidSleepNotification'), $());
   stdin.readInBackgroundAndNotify;
   send({ type: 'ready' });
   $.NSRunLoop.currentRunLoop.run;

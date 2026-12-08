@@ -137,6 +137,11 @@
         "command": "yandexMusic.setGeniusToken",
         "title": "Set Genius Token for Music Videos",
         "category": "Yandex Music"
+      },
+      {
+        "command": "yandexMusic.setIqairKey",
+        "title": "Set IQAir Key for Air Quality",
+        "category": "Yandex Music"
       }
     ],
     "keybindings": [
@@ -188,7 +193,17 @@
         "yandexMusic.remote.musicVideos": {
           "type": "boolean",
           "default": true,
-          "description": "Fullscreen remote: show the track's music video, silent, behind the player: a 30-second preview from the iTunes Search API, or the YouTube video that Wikidata or, with a token set by Set Genius Token for Music Videos, Genius links."
+          "description": "Fullscreen remote: show the track's music video, silent, behind the player: a 30-second preview from the iTunes Search API, or the YouTube video that Wikidata or, with a token set by Set Genius Token for Music Videos, Genius links, or else that YouTube's search finds on the artist's channel."
+        },
+        "yandexMusic.remote.weather": {
+          "type": "boolean",
+          "default": true,
+          "description": "Fullscreen remote: show the weather and the air quality (US AQI) by the clock. The weather comes from yandex.ru/pogoda, the AQI from Open-Meteo, or from the nearest IQAir station with a key set by Set IQAir Key for Air Quality."
+        },
+        "yandexMusic.remote.weatherLocation": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Fullscreen remote: the weather's place as `latitude,longitude`, e.g. `55.75,37.62`. Empty for the place Yandex finds by your IP address."
         },
         "yandexMusic.apiBaseUrl": {
           "type": "string",
@@ -217,6 +232,10 @@
         },
         {
           "command": "yandexMusic.installRemote",
+          "when": "isMac"
+        },
+        {
+          "command": "yandexMusic.setIqairKey",
           "when": "isMac"
         }
       ]

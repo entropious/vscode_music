@@ -49,13 +49,23 @@ plays audio through AVPlayer in `helper/avplayer.js`, a JXA script under
 service exits 8 seconds after the last window disconnects and writes its log to
 `service.log` in the extension's global storage.
 
+The helper pauses the music itself before the Mac sleeps (`NSWorkspaceWillSleepNotification`)
+and when the displays go dark with the lid closed (`NSWorkspaceScreensDidSleepNotification`,
+then `ioreg`'s `AppleClamshellState`, unless `AppleClamshellCausesSleep` says an
+external display keeps the Mac awake). It reports the pause as a status and a
+`power` event, which the service logs.
+
 Checks that need no VS Code window:
 
 ```bash
 npm run compile
 node .probe/avplayer-check.js  # AVPlayer helper: file and HTTP playback, pause, seek, track end
 node .probe/service-check.js   # service: two clients, playback survives one closing, exit when none are left
+node .probe/weather-check.js [rsc.txt …]  # the weather: parses saved yandex.ru/pogoda streams, then fetches it live
+node .probe/youtube-search-check.js      # the YouTube search for music videos, on a few tracks
 ```
+
+These two run on any system.
 
 `osascript` is run through `node .probe/jxa.js <file>` where running it directly isn't allowed.
 
@@ -105,12 +115,25 @@ visible and stops when it is minimized or hidden; attaching alone asks for nothi
   `/tracks/{id}/supplement`) are left out: few tracks have one, and what `/clips`
   gives is a 4-second preview;
 - from the iTunes Search API, the music video's 30-second preview, by artist and
-  title; from Wikidata and Genius, the music video's YouTube ID, checked with
-  YouTube's oEmbed;
+  title; from Wikidata and Genius, the music video's YouTube ID, or else from
+  YouTube's own search (the InnerTube API of its web page, no key): the first of
+  ten results on the artist's channel (the "verified artist" badge, VEVO, or a
+  verified channel with the artist's name) whose title has the track's and no
+  lyric, live, audio or cover words, and whose length is from 10 s shorter to
+  2 min longer than the track's; each checked with YouTube's oEmbed;
 - from Apple Music, the motion cover: the album on the iTunes Search API, then
   the HLS playlists linked on its music.apple.com page, of which the square one;
   and the artist's video for artists Yandex Music has none of: the artist's page,
   of which the wide one.
+
+While a remote app asks for visuals the service also keeps the weather by the
+clock fresh (`src/weather.ts`) and sends it in a `weather` message every quarter
+of an hour: the current conditions from the RSC stream of yandex.ru/pogoda (the
+`fact` JSON and the accessibility text, read as in the author's watch app;
+without a place Yandex picks it by the IP address and gives its coordinates),
+and the US AQI there from IQAir's `nearest_city` with the user's key, or else
+from Open-Meteo's air quality API. The key is kept like the Genius token
+(keychain item `vscode-yandex-music-iqair`).
 
 The remote plays one of them with AVPlayer (`Video.swift`), which plays the MP4
 files and HLS streams as they are. A music video on YouTube is played from its

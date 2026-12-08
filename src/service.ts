@@ -19,6 +19,7 @@ import { YandexMusicClient, artistLine, fullTitle } from './api';
 import { type AudioOutput, type Logger, PlayerCore, REMOTE_METHODS, errorText } from './core';
 import { Broadcaster, type Message, PROTOCOL, type ServiceSettings, readMessages, send, serviceBuild } from './protocol';
 import { VisualsLookup } from './visuals';
+import { WeatherWatch } from './weather';
 import { loadWaveSettings, saveWaveSettings } from './waveSettingsFile';
 
 /** How long the service keeps playing with no window connected, so reloading a window doesn't stop the music. */
@@ -184,10 +185,13 @@ const KEYCHAIN_ACCOUNT = `token-${path.basename(socketPath ?? '').match(/[0-9a-f
 const KEYCHAIN = ['-s', 'vscode-yandex-music', '-a', KEYCHAIN_ACCOUNT];
 /** The Genius API token's item, kept the same way. */
 const GENIUS_KEYCHAIN = ['-s', 'vscode-yandex-music-genius', '-a', KEYCHAIN_ACCOUNT];
+/** The IQAir API key's item, kept the same way. */
+const IQAIR_KEYCHAIN = ['-s', 'vscode-yandex-music-iqair', '-a', KEYCHAIN_ACCOUNT];
 /** What was last saved, so a window's repeated hello doesn't write it again. */
 let savedSettings: string | undefined;
 let savedToken: string | undefined;
 let savedGeniusToken: string | undefined;
+let savedIqairKey: string | undefined;
 /** A window has sent its settings; the saved ones must not override them. */
 let windowSettings = false;
 
@@ -216,7 +220,7 @@ function readKeychain(item: string[]): Promise<string | undefined> {
 }
 
 async function saveSettings(s: ServiceSettings): Promise<void> {
-  const { token, geniusToken, protocol, build, builtAt, ...rest } = s;
+  const { token, geniusToken, iqairKey, protocol, build, builtAt, ...rest } = s;
   const json = JSON.stringify(rest);
   if (json !== savedSettings) {
     savedSettings = json;
@@ -230,6 +234,10 @@ async function saveSettings(s: ServiceSettings): Promise<void> {
     savedGeniusToken = geniusToken;
     await saveToKeychain(GENIUS_KEYCHAIN, geniusToken);
   }
+  if (iqairKey !== savedIqairKey) {
+    savedIqairKey = iqairKey;
+    await saveToKeychain(IQAIR_KEYCHAIN, iqairKey);
+  }
 }
 
 /** Takes the settings and token saved by an earlier window, unless a window has already sent its own. */
@@ -241,16 +249,18 @@ async function loadSettings(): Promise<void> {
   } catch {
     // never saved: a window must say hello first
   }
-  const [token, geniusToken] = await Promise.all([readKeychain(KEYCHAIN), readKeychain(GENIUS_KEYCHAIN)]);
+  const [token, geniusToken, iqairKey] = await Promise.all([readKeychain(KEYCHAIN), readKeychain(GENIUS_KEYCHAIN), readKeychain(IQAIR_KEYCHAIN)]);
   savedToken = token;
   savedGeniusToken = geniusToken;
+  savedIqairKey = iqairKey;
   if (windowSettings) {
     return;
   }
-  settings = { ...settings, ...saved, token, geniusToken, protocol: PROTOCOL, ...BUILD };
+  settings = { ...settings, ...saved, token, geniusToken, iqairKey, protocol: PROTOCOL, ...BUILD };
   core.volume = settings.volume;
   audio.setVolume(settings.volume);
   log.info(`service: took the saved settings${token ? ' and token' : ', no token'}`);
+  weatherSettingsChanged();
 }
 // The log lies in the extension's global storage, next to the file of AI labels.
 const aiChecker = new AiChecker(path.dirname(logFile), async () => {
@@ -272,6 +282,8 @@ const audio = new AvAudio((event) => {
   } else if (event.type === 'error') {
     log.warn(`audio: ${event.message}`);
     core.audioError(event.message);
+  } else if (event.type === 'power') {
+    log.info(`audio: paused, ${event.event === 'lid' ? 'the lid was closed' : 'the Mac goes to sleep'}`);
   } else if (event.type === 'remote') {
     void onRemote(event.command, event.position).catch((e) => log.warn(`media key ${event.command}: ${errorText(e)}`));
   }
@@ -357,6 +369,28 @@ function lookUpVisuals(): void {
 }
 core.onDidChange((change) => change === 'state' && lookUpVisuals());
 
+/** The weather by the remote's clock, kept fresh while a remote app shows its window. */
+const weather = new WeatherWatch(
+  () => ({ enabled: settings.weather !== false, location: settings.weatherLocation, iqairKey: settings.iqairKey }),
+  (w) => remoteApps.forEach((c) => send(c, { type: 'weather', weather: w })),
+  log,
+);
+/** What the weather was last fetched with, so a window's hello with other settings fetches it again. */
+const weatherSettings = () => JSON.stringify([settings.weather !== false, settings.weatherLocation ?? '', settings.iqairKey ?? '']);
+let lastWeatherSettings = weatherSettings();
+
+function weatherSettingsChanged(): void {
+  const now = weatherSettings();
+  if (now !== lastWeatherSettings) {
+    lastWeatherSettings = now;
+    weather.reset();
+    if (settings.weather === false) {
+      remoteApps.forEach((c) => send(c, { type: 'weather' }));
+    }
+    weather.want(remoteApps.size > 0);
+  }
+}
+
 let shutdownTimer: NodeJS.Timeout | undefined = setTimeout(() => shutdown('no window connected'), FIRST_CLIENT_MS);
 
 function shutdown(reason: string): void {
@@ -402,6 +436,7 @@ async function execute(socket: net.Socket, m: Message): Promise<void> {
       settings = m.settings;
       windowSettings = true;
       void saveSettings(settings);
+      weatherSettingsChanged();
       if (volumeChanged) {
         void core.setVolume(settings.volume);
       }
@@ -427,9 +462,13 @@ async function execute(socket: net.Socket, m: Message): Promise<void> {
       if (m.want && clients.has(socket)) {
         remoteApps.add(socket);
         lookUpVisuals();
+        if (weather.last && settings.weather !== false) {
+          send(socket, { type: 'weather', weather: weather.last });
+        }
       } else {
         remoteApps.delete(socket);
       }
+      weather.want(remoteApps.size > 0);
       return;
     case 'adopt':
       if (core.index < 0 && m.state.index >= 0) {
@@ -461,6 +500,7 @@ const server = net.createServer((socket) => {
   socket.on('error', () => undefined);
   socket.on('close', () => {
     remoteApps.delete(socket);
+    weather.want(remoteApps.size > 0);
     if (!clients.delete(socket)) {
       return;
     }

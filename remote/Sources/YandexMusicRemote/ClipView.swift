@@ -11,6 +11,7 @@ struct ClipView: View {
         VStack(spacing: 0) {
             HStack(alignment: .top, spacing: 0) {
                 ClockView(size: metrics.clock)
+                WeatherView(size: metrics.clock)
                 Spacer(minLength: 16)
                 modeSwitch
             }

@@ -47,6 +47,8 @@ final class PlayerModel {
     /// Where the current track's video plays, once it has started loading.
     var videoPlace: VideoPlace?
     var heartBeat = 0
+    /// The weather and the air by the clock, as the service last sent them.
+    var weather: WeatherInfo?
 
     @ObservationIgnored let service = ServiceLink()
 
@@ -57,6 +59,7 @@ final class PlayerModel {
             self?.status = status
             self?.statusAt = Date()
         }
+        service.onWeather = { [weak self] weather in self?.weather = weather }
         service.onNotice = { [weak self] text in
             self?.show(text.replacingOccurrences(of: "Yandex Music: ", with: ""))
         }
