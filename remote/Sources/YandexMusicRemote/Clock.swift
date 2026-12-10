@@ -98,8 +98,8 @@ struct ClockView: View {
 }
 
 /// The weather and the air next to the clock: the sky's symbol and the temperature, and under them
-/// the US AQI with a dot of its level's color, as on the author's watch. In the clock's colors in
-/// the evening and at night. Nothing while the service has sent no weather, or only a stale one.
+/// the US AQI with a dot of its level's color, as on the author's watch. Nothing while the service
+/// has sent no weather, or only a stale one.
 struct WeatherView: View {
     @Environment(PlayerModel.self) private var model
     let size: CGFloat
@@ -115,31 +115,25 @@ struct WeatherView: View {
             if let weather = model.weather,
                 context.date.timeIntervalSince1970 - weather.updatedAt / 1000 < Self.staleAfter
             {
-                content(weather, phase: ClockPhase(context.date))
+                content(weather)
             }
         }
         .alignmentGuide(.top) { dimensions in dimensions[.top] + ClockView.digitsTop(size) }
     }
 
-    private func content(_ weather: WeatherInfo, phase: ClockPhase) -> some View {
+    private func content(_ weather: WeatherInfo) -> some View {
         let degrees = 0.36 * size
         let small = max(14, 0.19 * size)
-        let tint = phase == .day ? Color.white : phase.color
         return VStack(alignment: .leading, spacing: 0.06 * size) {
             HStack(spacing: 0.1 * size) {
-                Group {
-                    if phase == .day {
-                        Image(systemName: Self.symbol(weather)).symbolRenderingMode(.multicolor)
-                    } else {
-                        Image(systemName: Self.symbol(weather)).foregroundStyle(tint)
-                    }
-                }
-                .font(.system(size: 0.3 * size, weight: .medium))
+                Image(systemName: Self.symbol(weather))
+                    .symbolRenderingMode(.multicolor)
+                    .font(.system(size: 0.3 * size, weight: .medium))
                 Text(Self.degrees(weather.temperature))
                     .font(Fonts.sans(degrees, .semibold))
                     .monospacedDigit()
                     .tracking(-0.02 * degrees)
-                    .foregroundStyle(tint)
+                    .foregroundStyle(.white)
             }
             if let aqi = weather.aqi {
                 HStack(spacing: 8) {
@@ -147,7 +141,7 @@ struct WeatherView: View {
                     Text("AQI \(aqi)")
                         .font(Fonts.sans(small, .medium))
                         .monospacedDigit()
-                        .foregroundStyle(tint.opacity(0.72))
+                        .foregroundStyle(.white.opacity(0.72))
                 }
             }
         }
