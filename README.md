@@ -125,10 +125,12 @@ sound, in this order:
 4. the album's motion cover from Apple Music, in the cover's place.
 
 A video that fills the background brings up **Video** among the buttons at the
-top: it shows the whole video, not dimmed, with the player over it, which fades
-out with the pointer, and puts it back in the background when pressed again (or
-with `Esc`). The choice stays: while it is on, every next
-video comes to the front at once, also after the app is restarted.
+top: it shows the whole video, not dimmed, with the clock on top and the player
+at the bottom; **Track** (or `Esc`) puts it back in the background. The choice
+stays: while it is on, every next video comes to the front at once, also after
+the app is restarted. Right of **Video**, the dislike button (the same as the track's) dislikes the
+video: it goes away, the track shows its cover, and that video is never shown
+again; a video from YouTube also gets a button that opens it there.
 
 Next to the title, the album's genre starts that genre's radio. Videos and the
 genre are looked up only while the remote's window is open and in sight, not

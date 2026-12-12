@@ -5,6 +5,7 @@ import SwiftUI
 /// and the track's title.
 struct ClipView: View {
     @Environment(PlayerModel.self) private var model
+    @Environment(VideoStage.self) private var videos
     let metrics: Metrics
 
     var body: some View {
@@ -64,7 +65,23 @@ struct ClipView: View {
         }
     }
 
-    /// Track goes back to the player; Video is where it is now.
+    /// A round button for the video itself, inside the mode switch.
+    private func videoButton(
+        help: String,
+        action: @escaping () -> Void,
+        @ViewBuilder icon: () -> some View
+    ) -> some View {
+        Button(action: action) {
+            icon()
+                .frame(width: 52, height: 52)
+                .chip(Circle(), base: .clear, hover: .white.opacity(0.1))
+        }
+        .buttonStyle(PressStyle())
+        .help(help)
+    }
+
+    /// Track goes back to the player; Video is where it is now, followed by the video's own buttons:
+    /// open it on YouTube, and dislike it.
     private var modeSwitch: some View {
         HStack(spacing: 6) {
             Button {
@@ -88,6 +105,19 @@ struct ClipView: View {
             .frame(height: 52)
             .foregroundStyle(Color.ink)
             .background(Color.accent, in: Capsule())
+            if let page = videos.youtubePage {
+                videoButton(help: "Open the video on YouTube") {
+                    NSWorkspace.shared.open(page)
+                } icon: {
+                    Image(systemName: "arrow.up.right").font(.system(size: 20, weight: .medium))
+                }
+            }
+            // The track's dislike icon: the video goes the way a disliked track does.
+            videoButton(help: "Dislike the video: it won't be shown again") {
+                videos.dislike()
+            } icon: {
+                GlyphView(glyph: .dislike).frame(width: 22, height: 22)
+            }
         }
         .font(Fonts.sans(20, .semibold))
         .padding(6)

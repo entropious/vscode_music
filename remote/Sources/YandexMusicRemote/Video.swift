@@ -22,7 +22,13 @@ enum VideoPlace: Equatable {
 
 /// The video to show, in order of preference: a music video (the iTunes Store's preview, then
 /// the one on YouTube), the track's own video shot, the artist's video, the album's motion cover.
+/// None when that one was disliked: the track then shows its cover.
 func pickVisual(_ visuals: TrackVisuals?) -> Visual? {
+    guard let visual = preferredVisual(visuals), !DislikedVideos.contains(visual) else { return nil }
+    return visual
+}
+
+private func preferredVisual(_ visuals: TrackVisuals?) -> Visual? {
     guard let visuals else { return nil }
     if let link = visuals.musicVideo, let url = URL(string: link) { return .file(url, musicVideo: true) }
     if let id = visuals.youtubeId, YouTubeStreams.available { return .youtube(id) }
@@ -30,6 +36,22 @@ func pickVisual(_ visuals: TrackVisuals?) -> Visual? {
         if let link, let url = URL(string: link) { return .file(url, musicVideo: false) }
     }
     return nil
+}
+
+/// Videos the user disliked, by their keys; they are never shown again.
+enum DislikedVideos {
+    private static let defaultsKey = "dislikedVideos"
+
+    static func contains(_ visual: Visual) -> Bool {
+        UserDefaults.standard.stringArray(forKey: defaultsKey)?.contains(visual.key) == true
+    }
+
+    static func add(_ visual: Visual) {
+        var keys = UserDefaults.standard.stringArray(forKey: defaultsKey) ?? []
+        guard !keys.contains(visual.key) else { return }
+        keys.append(visual.key)
+        UserDefaults.standard.set(keys, forKey: defaultsKey)
+    }
 }
 
 /// The video streams of YouTube videos, as yt-dlp finds them: H.264 (or HEVC) without sound, no
@@ -90,7 +112,15 @@ final class VideoStage {
     private(set) var shown = false
     /// The video's picture size, once it is known.
     private(set) var size: CGSize = .zero
+    /// The video shown now, or being loaded.
+    private(set) var visual: Visual?
     var onPlace: (VideoPlace?) -> Void = { _ in }
+
+    /// The video's page on YouTube, when it comes from there.
+    var youtubePage: URL? {
+        guard case .youtube(let id) = visual else { return nil }
+        return URL(string: "https://www.youtube.com/watch?v=\(id)")
+    }
 
     /// A video on YouTube drifts this far from the track before it is put back in step.
     private static let youtubeDrift: Double = 3
@@ -109,9 +139,17 @@ final class VideoStage {
 
     private var active: Bool { playing && visible }
 
+    /// Puts the video shown now on the disliked list and takes it away; the track keeps its cover.
+    func dislike() {
+        guard let visual else { return }
+        DislikedVideos.add(visual)
+        show(nil)
+    }
+
     func show(_ visual: Visual?) {
         guard (visual?.key ?? "") != key else { return }
         key = visual?.key ?? ""
+        self.visual = visual
         clear()
         switch visual {
         case .file(let url, let musicVideo):
