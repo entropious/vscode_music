@@ -1,7 +1,60 @@
 import { spawn } from 'child_process';
+import { createHash, randomBytes } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import type { Readable, Writable } from 'stream';
+
+/**
+ * Client of the Yandex Music desktop app: only music:* and login:info scopes.
+ * It has no client secret, so the authorization code is exchanged with PKCE.
+ * Its only callback is https://music.yandex.ru/oauth, a page that navigates away
+ * immediately, so the redirect has to be intercepted before the page loads.
+ */
+const CLIENT_ID = '97fe03033fa34407ac9bcf91d5afed5b';
+export const CALLBACK = 'https://music.yandex.ru/oauth';
+
+/** Extracts the authorization code from a redirect URL (`…/oauth?code=…`), or accepts a bare code. */
+export function parseCode(input: string): string | undefined {
+  const value = input.trim();
+  const param = value.match(/[?&]code=([^&#\s]+)/);
+  if (param) {
+    return decodeURIComponent(param[1]);
+  }
+  return /^\w+$/.test(value) ? value : undefined;
+}
+
+/** The sign-in page to open, and the PKCE verifier its code is exchanged with. */
+export function authorization(oauthBase: string): { url: string; verifier: string } {
+  const verifier = randomBytes(32).toString('base64url');
+  const url = new URL(`${oauthBase.replace(/\/$/, '')}/authorize`);
+  url.searchParams.set('response_type', 'code');
+  url.searchParams.set('client_id', CLIENT_ID);
+  url.searchParams.set('code_challenge', createHash('sha256').update(verifier).digest('base64url'));
+  url.searchParams.set('code_challenge_method', 'S256');
+  return { url: url.toString(), verifier };
+}
+
+/** The token for the code in the URL Yandex redirected to (or a bare code). */
+export async function exchangeCode(oauthBase: string, redirect: string, verifier: string): Promise<string> {
+  const error = redirect.match(/[?&]error_description=([^&#]+)/) ?? redirect.match(/[?&]error=([^&#]+)/);
+  if (error) {
+    throw new Error(`Sign-in failed: ${decodeURIComponent(error[1].replace(/\+/g, ' '))}`);
+  }
+  const code = parseCode(redirect);
+  if (!code) {
+    throw new Error('Yandex did not return an authorization code');
+  }
+  const res = await fetch(`${oauthBase.replace(/\/$/, '')}/token`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant_type: 'authorization_code', code, client_id: CLIENT_ID, code_verifier: verifier }).toString(),
+  });
+  const body = (await res.json()) as any;
+  if (!body.access_token) {
+    throw new Error(`Sign-in failed: ${body.error_description ?? body.error ?? res.status}`);
+  }
+  return body.access_token as string;
+}
 
 const MAC_BROWSERS = [
   'Google Chrome.app/Contents/MacOS/Google Chrome',

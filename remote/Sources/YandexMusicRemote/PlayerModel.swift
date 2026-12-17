@@ -49,6 +49,8 @@ final class PlayerModel {
     var heartBeat = 0
     /// The weather and the air by the clock, as the service last sent them.
     var weather: WeatherInfo?
+    /// A sign-in is running in the browser window the service opened.
+    private(set) var signingIn = false
 
     @ObservationIgnored let service = ServiceLink()
 
@@ -60,6 +62,10 @@ final class PlayerModel {
             self?.statusAt = Date()
         }
         service.onWeather = { [weak self] weather in self?.weather = weather }
+        service.onSignIn = { [weak self] running, error in
+            self?.signingIn = running
+            if let error { self?.show(error, error: true) }
+        }
         service.onNotice = { [weak self] text in
             self?.show(text.replacingOccurrences(of: "Yandex Music: ", with: ""))
         }
@@ -67,6 +73,21 @@ final class PlayerModel {
 
     func start() {
         service.start()
+    }
+
+    /// The service hasn't a token, or Yandex turned it down.
+    var needsSignIn: Bool {
+        link == .connected && state?.accountChecked == true && state?.account == nil
+    }
+
+    func signIn() {
+        signingIn = true
+        service.signIn()
+    }
+
+    func cancelSignIn() {
+        signingIn = false
+        service.signIn(cancel: true)
     }
 
     // MARK: - Derived
@@ -122,19 +143,20 @@ final class PlayerModel {
         case .searching:
             return (
                 "The player didn’t start",
-                "Open VS Code with the Yandex Music extension once, then try again. The remote keeps trying by itself."
+                "Its log is service.log next to its settings: in ~/Library/Application Support/Yandex Music "
+                    + "Remote, or the extension's storage in VS Code. The remote keeps trying by itself."
             )
-        case .noExtension:
+        case .noService:
             return (
                 "Install Yandex Music for VS Code",
-                "The remote controls the player of the Yandex Music extension. Install it in VS Code "
+                "This remote plays through the player of the Yandex Music extension. Install it in VS Code "
                     + "from the Extensions view, sign in there once, and the remote will start the player by itself."
             )
         case .outdated:
             return (
                 "Update needed",
-                "This remote and the Yandex Music extension in VS Code speak different versions. "
-                    + "Update both, then reload the VS Code windows."
+                "The running player speaks another version. A player left by an older remote exits in a few "
+                    + "seconds and the new one starts; with VS Code, update the extension and reload its windows."
             )
         case .oldService:
             return (
@@ -143,9 +165,6 @@ final class PlayerModel {
                     + "Update the extension, then reload the VS Code windows."
             )
         case .connected:
-            if let state, state.accountChecked, state.account == nil {
-                return ("Sign in in VS Code", "Run “Yandex Music: Sign In” from the VS Code Command Palette.")
-            }
             return nil
         }
     }

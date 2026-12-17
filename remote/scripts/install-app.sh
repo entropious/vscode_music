@@ -20,6 +20,14 @@ if pgrep -f "$BINARY" >/dev/null; then
     done
     pkill -f "$BINARY" || true
 fi
+# The app's own player service is stopped too, so the new app starts the new one. A service VS
+# Code runs is left alone.
+SERVICE="$TARGET/Contents/MacOS/yandex-music-service"
+pkill -f "$SERVICE" || true
+for _ in {1..20}; do
+    pgrep -f "$SERVICE" >/dev/null || break
+    sleep 0.1
+done
 
 mkdir -p "$HOME/Applications"
 rm -rf "$TARGET"

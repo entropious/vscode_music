@@ -80,7 +80,11 @@ export type Message =
   /** The service passes a message on to the windows, shown by the focused one. */
   | { type: 'notice'; text: string }
   /** The weather by the fullscreen remote's clock, sent to the remotes that ask for visuals; none when it was turned off. */
-  | { type: 'weather'; weather?: Weather };
+  | { type: 'weather'; weather?: Weather }
+  /** The fullscreen remote asks the service to sign in to Yandex in a browser window, or to stop. */
+  | { type: 'signIn'; cancel?: boolean }
+  /** Whether that sign-in is still running; the error when it failed. */
+  | { type: 'signInStatus'; running: boolean; error?: string };
 
 /**
  * Fingerprint of the service's code, so a window can tell a service of another build: service.js

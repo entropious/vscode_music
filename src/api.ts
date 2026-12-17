@@ -121,7 +121,7 @@ export class ApiError extends Error {
 
 export type Fetch = typeof fetch;
 
-const REQUEST_TIMEOUT_MS = 15000;
+const REQUEST_TIMEOUT_MS = 30000;
 
 export class YandexMusicClient {
   constructor(

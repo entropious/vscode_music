@@ -1,6 +1,55 @@
 import AppKit
 import CryptoKit
 
+/// The app's own player service, in a standalone build (`scripts/build-app.sh --standalone`):
+/// `src/service.ts` compiled with the Bun runtime into `Contents/MacOS/yandex-music-service`, with
+/// the AVPlayer helper `avplayer.js` in the resources. It keeps its settings and log in the app's
+/// folder in Application Support and its token in the login keychain, apart from any VS Code's, so
+/// the app plays on its own. `YM_SERVICE` and `YM_HELPER` point at a build elsewhere, for `swift run`.
+enum OwnService {
+    static let storageDir = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Application Support/Yandex Music Remote")
+
+    /// Named after the storage folder, as `socketPathFor` in `src/protocol.ts` names a service's.
+    static let socket: String = {
+        let digest = Insecure.SHA1.hash(data: Data(storageDir.path.utf8))
+        let id = digest.map { String(format: "%02x", $0) }.joined().prefix(12)
+        return (NSTemporaryDirectory() as NSString).appendingPathComponent("yandex-music-remote-service-\(id).sock")
+    }()
+
+    private static var executable: URL? {
+        if let path = ProcessInfo.processInfo.environment["YM_SERVICE"] { return URL(fileURLWithPath: path) }
+        return Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("yandex-music-service")
+    }
+
+    private static var helper: URL? {
+        if let path = ProcessInfo.processInfo.environment["YM_HELPER"] { return URL(fileURLWithPath: path) }
+        return Bundle.main.url(forResource: "avplayer", withExtension: "js")
+    }
+
+    /// Whether this build has the service: the one the extension carries doesn't.
+    static var available: Bool {
+        guard let executable, let helper else { return false }
+        let files = FileManager.default
+        return files.isExecutableFile(atPath: executable.path) && files.fileExists(atPath: helper.path)
+    }
+
+    /// Starts the service. It runs on its own and exits a few seconds after the app leaves it.
+    static func start() throws {
+        guard let executable, let helper else { throw CocoaError(.fileNoSuchFile) }
+        let files = FileManager.default
+        try files.createDirectory(at: storageDir, withIntermediateDirectories: true)
+        try? files.removeItem(atPath: socket)  // left over from a service that crashed: nothing answered on it
+        let service = Process()
+        service.executableURL = executable
+        service.arguments = [socket, helper.path, storageDir.appendingPathComponent("service.log").path]
+        service.standardInput = FileHandle.nullDevice
+        service.standardOutput = FileHandle.nullDevice
+        service.standardError = FileHandle.nullDevice
+        try service.run()
+    }
+}
+
 private let extensionID = "entro.vscode-yandex-music"
 
 /// An editor the extension may be installed in: its extensions folder, its name under
@@ -88,8 +137,8 @@ func serviceSocket(_ install: Install) -> String {
 }
 
 /// Starts the extension's player service the way a VS Code window does, with the editor's
-/// Electron in Node mode. It runs on its own: it outlives the app while VS Code windows are
-/// connected, and exits a few seconds after the last remote leaves.
+/// Electron in Node mode, for an app without a service of its own. It runs on its own: it outlives
+/// the app while VS Code windows are connected, and exits a few seconds after the last remote leaves.
 func startService(_ install: Install) throws {
     let files = FileManager.default
     try files.createDirectory(at: install.storageDir, withIntermediateDirectories: true)

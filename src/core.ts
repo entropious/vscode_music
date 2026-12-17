@@ -1,5 +1,5 @@
 import type { Account, Playlist, Station, Track, WaveBatch, WaveEvent, WaveSetting, YandexMusicClient } from './api';
-import { WAVE_SEED, artistLine, fullTitle } from './api';
+import { ApiError, WAVE_SEED, artistLine, fullTitle } from './api';
 import type { AiChecker, AiMark } from './aiMarks';
 import type { TrackVisuals } from './visuals';
 
@@ -89,6 +89,8 @@ export type RemoteMethod = (typeof REMOTE_METHODS)[number];
 
 /** Delays before the retries of an account check that failed. */
 const ACCOUNT_RETRY_SECONDS = [1, 2, 4, 8];
+/** After those, how often the account is checked while the server can't be reached. */
+const UNREACHABLE_RETRY_SECONDS = 30;
 
 /** How many tracks' visuals the state carries besides the newest. */
 const VISUALS_KEPT = 7;
@@ -274,7 +276,8 @@ export class PlayerCore {
   accountChecked = false;
   /**
    * A failed account check is tried again ACCOUNT_RETRY_SECONDS later: right after the Mac
-   * wakes up, the API may turn away a good token until the network is up.
+   * wakes up, the API may turn away a good token until the network is up. While the server
+   * can't be reached at all it is tried every UNREACHABLE_RETRY_SECONDS after that.
    */
   private accountRetry?: ReturnType<typeof setTimeout>;
   private accountRetries = 0;
@@ -456,10 +459,17 @@ export class PlayerCore {
     } catch (e) {
       this.account = undefined;
       this.lastError = errorText(e);
-      const delay = ACCOUNT_RETRY_SECONDS[this.accountRetries++];
+      // A server that doesn't answer says nothing of the token: the account stays unchecked, so
+      // nobody is shown as signed out, and the check goes on until the server answers.
+      const unreachable = e instanceof ApiError && e.status === 0;
+      const delay = ACCOUNT_RETRY_SECONDS[this.accountRetries++] ?? (unreachable ? UNREACHABLE_RETRY_SECONDS : undefined);
       this.host.log.warn(`Account: ${errorText(e)}${delay ? `; trying again in ${delay} s` : ''}`);
       if (delay) {
         this.accountRetry = setTimeout(() => void this.refreshAccount(true), delay * 1000);
+      }
+      if (unreachable) {
+        this.changed();
+        return undefined;
       }
     }
     this.accountChecked = true;

@@ -52,6 +52,8 @@ struct RootView: View {
                 ToastView()
                 if let (title, text) = model.overlay {
                     OverlayView(title: title, text: text)
+                } else if model.needsSignIn {
+                    SignInView()
                 }
             }
             .animation(ease, value: model.drawerOpen)

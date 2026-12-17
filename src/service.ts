@@ -6,9 +6,10 @@
  *
  *   ELECTRON_RUN_AS_NODE=1 <VS Code helper> out/service.js <socket> <helper/avplayer.js> <log file>
  *
- * The fullscreen remote app (remote/) starts it the same way, with the editor's Electron, when no
- * VS Code window has: the settings windows sent last are kept next to the log, and the token
- * in the login keychain, so a service started without a window can still play.
+ * The fullscreen remote app (remote/) carries its own copy, compiled with the Bun runtime, and
+ * starts it when no VS Code window runs one, with a socket and a storage folder of its own: the
+ * settings are kept next to the log and the token in the login keychain, and the remote signs in
+ * through it in a browser window (`signIn`), so the app plays without VS Code.
  */
 import { type ChildProcess, execFile, spawn } from 'child_process';
 import * as fs from 'fs';
@@ -17,6 +18,7 @@ import * as path from 'path';
 import { AiChecker } from './aiMarks';
 import { YandexMusicClient, artistLine, fullTitle } from './api';
 import { type AudioOutput, type Logger, PlayerCore, REMOTE_METHODS, errorText } from './core';
+import { CALLBACK, authorization, captureNavigation, exchangeCode, findChromium } from './browserAuth';
 import { Broadcaster, type Message, PROTOCOL, type ServiceSettings, readMessages, send, serviceBuild } from './protocol';
 import { VisualsLookup } from './visuals';
 import { WeatherWatch } from './weather';
@@ -393,6 +395,57 @@ function weatherSettingsChanged(): void {
 
 let shutdownTimer: NodeJS.Timeout | undefined = setTimeout(() => shutdown('no window connected'), FIRST_CLIENT_MS);
 
+const OAUTH_BASE = 'https://oauth.yandex.ru';
+const SIGNED_IN_HTML = `<!doctype html><meta charset="utf-8"><title>Yandex Music</title>
+<body style="font:16px system-ui;display:grid;place-items:center;height:90vh">You're signed in. You can return to Yandex Music Remote.</body>`;
+
+/** The sign-in a remote app asked for, one at a time; its end is told to the app that asked last. */
+let signIn: { abort: AbortController; socket: net.Socket } | undefined;
+
+/**
+ * Signs in to Yandex for a remote app run without VS Code, as a window does: the sign-in page opens
+ * in a Chromium browser window with a profile of its own next to the log, which keeps the Yandex
+ * login for the next time; the redirect is caught there and its code exchanged for the token,
+ * which is kept as a window's is, in the login keychain.
+ */
+async function signInInBrowser(socket: net.Socket): Promise<void> {
+  if (signIn) {
+    signIn.socket = socket;
+    send(socket, { type: 'signInStatus', running: true });
+    return;
+  }
+  const current = { abort: new AbortController(), socket };
+  signIn = current;
+  send(socket, { type: 'signInStatus', running: true });
+  try {
+    const browserPath = findChromium();
+    if (!browserPath) {
+      throw new Error('Signing in needs Google Chrome, Chromium, Yandex Browser, Edge or Brave.');
+    }
+    const { url, verifier } = authorization(OAUTH_BASE);
+    const redirect = await captureNavigation({
+      browserPath,
+      profileDir: path.join(path.dirname(logFile), 'browser-profile'),
+      startUrl: url,
+      interceptPattern: `${CALLBACK}*`,
+      doneHtml: SIGNED_IN_HTML,
+      signal: current.abort.signal,
+    });
+    if (redirect) {
+      settings = { ...settings, token: await exchangeCode(OAUTH_BASE, redirect, verifier) };
+      await saveSettings(settings);
+      await core.refreshAccount();
+      log.info('service: signed in in the browser');
+    }
+    send(current.socket, { type: 'signInStatus', running: false });
+  } catch (e) {
+    log.warn(`service: sign-in: ${errorText(e)}`);
+    send(current.socket, { type: 'signInStatus', running: false, error: errorText(e) });
+  } finally {
+    signIn = undefined;
+  }
+}
+
 function shutdown(reason: string): void {
   log.info(`service: exiting (${reason})`);
   audio.stop();
@@ -469,6 +522,13 @@ async function execute(socket: net.Socket, m: Message): Promise<void> {
         remoteApps.delete(socket);
       }
       weather.want(remoteApps.size > 0);
+      return;
+    case 'signIn':
+      if (m.cancel) {
+        signIn?.abort.abort();
+      } else {
+        void signInInBrowser(socket);
+      }
       return;
     case 'adopt':
       if (core.index < 0 && m.state.index >= 0) {

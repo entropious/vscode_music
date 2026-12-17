@@ -58,7 +58,7 @@ The browser sign-in uses the same OAuth client as the Yandex Music desktop app
 and asks only for music and basic account access. The token is kept in VS Code
 SecretStorage, which is backed by the system keychain. On macOS the player
 service also keeps a copy in the login keychain (item `vscode-yandex-music`), so
-the fullscreen remote can start it without VS Code; signing out deletes it.
+a service started without a window can still play; signing out deletes it.
 
 Full tracks need a Yandex Plus subscription; without it Yandex serves 30-second
 previews. Tracks stream as MP3 at up to 320 kbps, and the mini player shows the
@@ -86,11 +86,12 @@ macOS app of a few megabytes, which takes some 60 MB of memory with a video
 playing. It plays nothing itself: it controls the player service that the
 extension runs on macOS, the same way a VS Code window does, and starts that
 service itself when it isn't running, so it works without VS Code open. The
-music keeps playing while the app is open, even after VS Code is closed.
+music keeps playing while the app is open, even after VS Code is closed. When
+the player isn't signed in, **Sign in** in the app opens the Yandex sign-in page
+in a separate browser window, as VS Code does.
 
 The `⛶` button in the player panel's title bar opens it, and so does **Yandex
-Music: Open Fullscreen Remote**. The extension has to be installed and signed in
-once. The app comes with the extension: when it isn't installed yet, or came with
+Music: Open Fullscreen Remote**. The app comes with the extension: when it isn't installed yet, or came with
 an older version of the extension, the button installs it first, by itself: it
 copies it into `~/Applications`, takes it out of quarantine and opens it. **Yandex
 Music: Install Fullscreen Remote** installs it again. For music videos from YouTube

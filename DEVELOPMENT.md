@@ -92,18 +92,26 @@ is blurred with vImage, since Core Image brings Metal and its caches.
 seconds, for checking its look without screen recording rights (it doesn't
 catch the video, which AVPlayer draws in its own layer).
 
-When no service answers, the app starts one itself (`Launch.swift`): it finds the
-newest copy of the extension in `~/.vscode/extensions` (or Insiders, Cursor,
-VSCodium, Windsurf), computes the socket the windows of that editor look at from
-its global storage folder, and runs the extension's `out/service.js` with that
-editor's own Electron in Node mode. Such a service has no window to say hello,
-so on every hello the service saves the window's settings to
-`service-settings.json` in the global storage and the token to the login
-keychain (`security`, item `vscode-yandex-music`, account `token-<socket id>`:
-one per VS Code profile, so the tests' service, with a profile of its own, never
-overwrites the user's token), and reads both when it starts. `YM_EXTENSION_DIR`,
-`YM_STORAGE_DIR` and `YM_NODE` (the Electron to run it with) point the app at
-another copy, e.g. this repository after `npm run compile`.
+The app attaches to a service a VS Code window runs (`vscode-yandex-music-service-*.sock`
+in the temporary folder) when there is one, so the app and the windows play the same music.
+Without one it starts a service itself (`Launch.swift`). The copy the extension carries
+starts the extension's: it finds the newest copy of the extension in `~/.vscode/extensions`
+(or Insiders, Cursor, VSCodium, Windsurf), computes the socket the windows of that editor
+look at from its global storage folder, and runs the extension's `out/service.js` with that
+editor's own Electron in Node mode; `YM_EXTENSION_DIR`, `YM_STORAGE_DIR` and `YM_NODE` point
+it at another copy. A standalone build (`scripts/build-app.sh --standalone`, for an app
+apart from the extension) carries its own instead: `src/service.ts` compiled with Bun
+(`bun build --compile`) into `Contents/MacOS/yandex-music-service` and `helper/avplayer.js`
+in the resources, started with a socket (`yandex-music-remote-service-<id>.sock`) and a
+storage folder (`~/Library/Application Support/Yandex Music Remote`) of its own. A service started
+without a window keeps its settings in `service-settings.json` in its storage and its token
+in the login keychain (`security`, item `vscode-yandex-music`, account `token-<socket id>`:
+one per VS Code profile and one for the app, so none overwrites another's token), and reads
+both when it starts. Without a token the app shows its sign-in: on `signIn` the service opens
+the Yandex sign-in page in a Chromium window with a profile of its own next to its log
+(`src/browserAuth.ts`, as the extension's sign-in), catches the redirect, exchanges the code
+and keeps the token, telling the app with `signInStatus`.
+`YM_SERVICE` and `YM_HELPER` point the app at a service and helper elsewhere, for `swift run`.
 
 The service looks up the visuals of the current and the next track
 (`src/visuals.ts`) while a remote app asks for them, and passes them in the shared

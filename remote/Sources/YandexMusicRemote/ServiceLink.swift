@@ -2,15 +2,16 @@ import Foundation
 
 /// The link to the player service, as the window sees it.
 enum LinkState: Equatable, Sendable {
-    /// No service answered; the app has started the extension's service and waits for it.
+    /// No service answered; the app has started its service and waits for it.
     case starting
     /// The service didn't come up.
     case searching
-    /// The Yandex Music extension isn't installed in VS Code or one of its forks.
-    case noExtension
+    /// This build of the app has no service of its own, and the extension isn't installed either.
+    case noService
     /// The service took the app as its remote.
     case connected
-    /// The service speaks another protocol; the app or the extension needs an update.
+    /// The service left running by an older version of the app speaks another protocol; it exits
+    /// a few seconds after turning the app away, and the app then starts its own.
     case outdated
     /// The service predates remotes other than VS Code windows.
     case oldService
@@ -31,23 +32,23 @@ private struct Incoming: Decodable {
     let status: PlaybackStatus?
     let text: String?
     let weather: WeatherInfo?
+    let running: Bool?
 }
 
-/// Keeps the app attached to the player service: finds its socket, attaches as a remote, passes
-/// on what the service broadcasts and runs calls there. When no service is running, it starts the
-/// one of the installed extension; when the service exits (the extension was updated), it looks
-/// for the next one. Everything runs on the main queue.
+/// Keeps the app attached to a player service: the one VS Code windows run, if any, else the app's
+/// own. It attaches as a remote, passes on what the service broadcasts and runs calls there. When
+/// no service is running it starts its own, or in a build without one the installed extension's,
+/// and when the service exits it looks again. Everything runs on the main queue.
 @MainActor
 final class ServiceLink {
     private static let retry: TimeInterval = 1.5
-    /// A service that turned the app away is asked again rarely, until a VS Code update replaces it.
-    private static let outdatedRetry: TimeInterval = 15
+    /// A service that turned the app away is asked again once it has exited.
+    private static let outdatedRetry: TimeInterval = 12
     /// How often the app may start the service itself, and how long it waits for one it started.
     private static let launchEvery: TimeInterval = 30
     private static let launchWait: TimeInterval = 8
     /// A service that answers `attach` with silence predates remotes other than windows.
     private static let welcomeWait: TimeInterval = 2.5
-    private static let socketPrefix = "vscode-yandex-music-service-"
 
     var onLink: (LinkState) -> Void = { _ in }
     var onState: (SharedState, JSON) -> Void = { _, _ in }
@@ -55,6 +56,8 @@ final class ServiceLink {
     var onNotice: (String) -> Void = { _ in }
     /// The weather by the clock; nil when the user turned it off.
     var onWeather: (WeatherInfo?) -> Void = { _ in }
+    /// Whether the sign-in is still running, and the error when it failed.
+    var onSignIn: (Bool, String?) -> Void = { _, _ in }
 
     private(set) var state: LinkState = .starting
     /// The connected socket's file descriptor, -1 when there is none.
@@ -79,6 +82,12 @@ final class ServiceLink {
         if state == .connected {
             write(["type": .string("visuals"), "want": .bool(want)])
         }
+    }
+
+    /// Asks the service to sign in to Yandex in a browser window, or to stop.
+    func signIn(cancel: Bool = false) {
+        guard state == .connected else { return }
+        write(["type": .string("signIn"), "cancel": .bool(cancel)])
     }
 
     @discardableResult
@@ -111,16 +120,15 @@ final class ServiceLink {
         )
     }
 
-    /// Sockets of running services, the most recently started first.
-    private func serviceSockets() -> [String] {
+    /// Sockets of the services VS Code windows started, the most recently started first.
+    private func extensionSockets() -> [String] {
+        let prefix = "vscode-yandex-music-service-"
         let dir = NSTemporaryDirectory()
         let files = FileManager.default
         guard let names = try? files.contentsOfDirectory(atPath: dir) else { return [] }
-        let sockets = names.filter {
-            $0.hasPrefix(Self.socketPrefix) && $0.hasSuffix(".sock") && $0.count == Self.socketPrefix.count + 12 + 5
-        }
         return
-            sockets
+            names
+            .filter { $0.hasPrefix(prefix) && $0.hasSuffix(".sock") && $0.count == prefix.count + 12 + 5 }
             .map { (dir as NSString).appendingPathComponent($0) }
             .compactMap { path -> (path: String, modified: Date)? in
                 guard let modified = (try? files.attributesOfItem(atPath: path))?[.modificationDate] as? Date else {
@@ -132,8 +140,10 @@ final class ServiceLink {
             .map(\.path)
     }
 
+    /// A service the VS Code extension runs comes first, so the app and the windows play the same
+    /// music; without one the app uses its own, and starts it when it isn't running.
     private func attach() {
-        for path in serviceSockets() {
+        for path in extensionSockets() + [OwnService.socket] {
             if let socket = Self.connect(path) {
                 use(socket)
                 return
@@ -143,17 +153,23 @@ final class ServiceLink {
         later()
     }
 
-    /// Starts the extension's service, unless one started recently is still coming up.
+    /// Starts the app's own service, or in a build without one the installed extension's, unless
+    /// one started recently is still coming up.
     private func launch() {
-        guard let install = findInstall() else {
-            setLink(.noExtension)
+        let start: () throws -> Void
+        if OwnService.available {
+            start = OwnService.start
+        } else if let install = findInstall() {
+            start = { try startService(install) }
+        } else {
+            setLink(.noService)
             return
         }
         let since = Date().timeIntervalSince(launchedAt)
         if since > Self.launchEvery {
             launchedAt = Date()
             do {
-                try startService(install)
+                try start()
                 setLink(.starting)
             } catch {
                 setLink(.searching)
@@ -259,6 +275,8 @@ final class ServiceLink {
             if let text = message.text { onNotice(text) }
         case "weather":
             onWeather(message.weather)
+        case "signInStatus":
+            onSignIn(message.running ?? false, message.error)
         case "outdated":
             setLink(.outdated)
         case "result":

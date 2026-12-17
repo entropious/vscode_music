@@ -97,7 +97,7 @@ struct DrawerView: View {
     @ViewBuilder private var liked: some View {
         let tracks = model.state?.likedTracks ?? []
         if model.state?.account == nil {
-            hint("Sign in to Yandex Music in VS Code to see your Liked tracks.")
+            hint("Sign in to Yandex Music to see your Liked tracks.")
         } else if tracks.isEmpty {
             hint(model.likedLoading ? "Loading Liked…" : "No Liked tracks yet.")
         } else {
@@ -116,7 +116,7 @@ struct DrawerView: View {
         if settings.isEmpty {
             hint(
                 model.state?.account != nil
-                    ? "Loading My Vibe settings…" : "Sign in to Yandex Music in VS Code to set up My Vibe."
+                    ? "Loading My Vibe settings…" : "Sign in to Yandex Music to set up My Vibe."
             )
         } else {
             ForEach(settings, id: \.id) { setting in
@@ -187,7 +187,7 @@ struct DrawerView: View {
                 hint(model.playlistsRequested ? "Loading playlists…" : "No playlists yet.")
             }
         } else {
-            hint("Sign in to Yandex Music in VS Code to see your playlists.")
+            hint("Sign in to Yandex Music to see your playlists.")
         }
     }
 
