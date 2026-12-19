@@ -266,10 +266,17 @@ class GeniusVideos {
  * A song's official video found by searching YouTube itself, through the InnerTube API its web
  * page uses, which wants no key. Of the first results the first is taken whose channel's name
  * holds the artist's name, whose title holds the song's title and none of the words of lyric,
- * live, audio, cover and the like uploads, and whose length is within 30 s of the track's.
+ * live, audio, cover and the like uploads, whose length is within 30 s of the track's, and which
+ * YouTubeCheck takes for a video.
  */
 class YouTubeSearch {
   private readonly cache = new Cache<string | undefined>();
+  private readonly check: YouTubeCheck;
+
+  constructor(check: YouTubeCheck) {
+    this.check = check;
+  }
+
   private static readonly UNWANTED =/\b(lyrics?|live|audio|cover|karaoke|visuali[sz]er|slowed|sped|remix|instrumental|unofficial|fan|reaction|teaser|trailer|behind)\b|текст|концерт|аудио|кавер|караоке|пароди|лайв|выступлен/i;
 
   youtubeId(artist: string, title: string, seconds?: number): Promise<string | undefined> {
@@ -300,12 +307,19 @@ class YouTubeSearch {
         }
       };
       collect(await res.json());
-      return YouTubeSearch.pick(videos.slice(0, 10), artist, title, seconds);
+      // The search names an auto-generated "Artist - Topic" channel just "Artist": only oEmbed
+      // tells such a still frame from a video, so the candidates are checked in turn.
+      for (const id of YouTubeSearch.candidates(videos.slice(0, 10), artist, title, seconds)) {
+        if (await this.check.isVideo(id)) {
+          return id;
+        }
+      }
+      return undefined;
     });
   }
 
-  /** The first of the search's videos that passes for the song's official video. */
-  static pick(videos: any[], artist: string, title: string, seconds?: number): string | undefined {
+  /** The search's videos that pass for the song's official video, in the search's order. */
+  static candidates(videos: any[], artist: string, title: string, seconds?: number): string[] {
     const t = plain(title);
     const by = plain(artist);
     // Words of the title itself ("Live Forever") don't count against a video.
@@ -314,6 +328,7 @@ class YouTubeSearch {
     // Spaces don't count in the channel's name ("ArtistVEVO", "КРОУ CROW"), and a Russian artist's
     // channel may spell the name in Latin letters ("Zemfira" for "Земфира").
     const artistKey = by.replace(/ /g, '');
+    const found: string[] = [];
     for (const v of videos) {
       const name = String(v.title?.runs?.map((r: any) => r.text).join('') ?? v.title?.simpleText ?? '');
       const channel = plain(String(v.ownerText?.runs?.[0]?.text ?? '')).replace(/ /g, '');
@@ -325,9 +340,11 @@ class YouTubeSearch {
       if (seconds && length !== undefined && Math.abs(length - seconds) > 30) {
         continue;
       }
-      return typeof v.videoId === 'string' ? v.videoId : undefined;
+      if (typeof v.videoId === 'string') {
+        found.push(v.videoId);
+      }
     }
-    return undefined;
+    return found;
   }
 
   /** "4:23" or "1:02:03" in seconds. */
@@ -354,8 +371,8 @@ export class VisualsLookup {
   private readonly appleVideos = new AppleMusicVideos();
   private readonly wikidata = new WikidataVideos();
   private readonly genius = new GeniusVideos();
-  private readonly youtubeSearch = new YouTubeSearch();
   private readonly youtube = new YouTubeCheck();
+  private readonly youtubeSearch = new YouTubeSearch(this.youtube);
 
   constructor(client: () => Promise<YandexMusicClient>, options: () => VisualsOptions, log: Logger) {
     this.client = client;
@@ -420,7 +437,7 @@ export class VisualsLookup {
         'YouTube search',
         async () => {
           const seconds = track.durationMs ? track.durationMs / 1000 : undefined;
-          const id = await video(await this.youtubeSearch.youtubeId(artist.name, track.title, seconds));
+          const id = await this.youtubeSearch.youtubeId(artist.name, track.title, seconds);
           // Wikidata's and Genius's links come first: they name the video, the search guesses it.
           if (!found.youtubeId) {
             add({ youtubeId: id });
