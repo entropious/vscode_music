@@ -67,13 +67,15 @@ struct BackgroundView: View {
                 .opacity(front ? 0 : 1)
                 if videos.place == .background {
                     // In front, a video wider than the window keeps to its top: the bars it
-                    // leaves go to the bottom, under the player.
+                    // leaves go to the bottom, under the player. One wider than 2:1, a film's
+                    // shape, would leave a gap above the player, so it is centered instead.
                     let size = videos.size
                     let videoHeight =
                         front && size.width > 0 ? min(height, width * size.height / size.width) : height
+                    let centered = size.height > 0 && size.width / size.height > 2
                     backgroundVideo(front: front)
                         .frame(width: width, height: videoHeight)
-                        .position(x: width / 2, y: videoHeight / 2)
+                        .position(x: width / 2, y: centered ? height / 2 : videoHeight / 2)
                 }
                 if front { clipShades } else { vignette }
             }

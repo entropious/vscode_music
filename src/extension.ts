@@ -192,13 +192,24 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
     const app = `${dir}/${REMOTE_APP}`;
     const installed = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Installing Yandex Music Remote' }, async () => {
       await fs.promises.mkdir(dir, { recursive: true });
-      await fs.promises.rm(app, { recursive: true, force: true });
-      if ((await run('ditto', [source, app])) === undefined) {
+      // The new copy is made beside the old one and swapped in, so a running remote or a file
+      // macOS keeps open in the old one can't fail the install.
+      const fresh = `${app}.installing`;
+      await run('rm', ['-rf', fresh]);
+      if ((await run('ditto', [source, fresh])) === undefined) {
         return false;
       }
-      await run('xattr', ['-dr', 'com.apple.quarantine', app]);
+      await run('xattr', ['-dr', 'com.apple.quarantine', fresh]);
       // An extension's files may lose the executable bit on the way.
-      await run('chmod', ['+x', `${app}/Contents/MacOS/YandexMusicRemote`]);
+      await run('chmod', ['+x', `${fresh}/Contents/MacOS/YandexMusicRemote`]);
+      await quitRemote(app);
+      const old = `${app}.old`;
+      await run('rm', ['-rf', old]);
+      if (fs.existsSync(app)) {
+        await fs.promises.rename(app, old);
+      }
+      await fs.promises.rename(fresh, app);
+      void run('rm', ['-rf', old]);
       return true;
     });
     if (!installed) {
@@ -207,6 +218,20 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
     }
     await installYtDlp();
     await launchRemote(app);
+  };
+
+  /**
+   * Quits the remote installed at `app`, and its own player service, so the new copy opens in its
+   * place instead of the old one coming to the front. A service VS Code runs is left alone.
+   */
+  const quitRemote = async (app: string) => {
+    const processes = [`${app}/Contents/MacOS/YandexMusicRemote`, `${app}/Contents/MacOS/yandex-music-service`];
+    for (const binary of processes) {
+      await run('pkill', ['-f', binary]);
+    }
+    for (let i = 0; i < 30 && (await run('pgrep', ['-f', processes.join('|')])) !== undefined; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
   };
 
   /** yt-dlp for the remote's music videos from YouTube; without it they are left out. */
