@@ -125,11 +125,11 @@ visible and stops when it is minimized or hidden; attaching alone asks for nothi
 - from the iTunes Search API, the music video's 30-second preview, by artist and
   title; from Wikidata and Genius, the music video's YouTube ID, or else from
   YouTube's own search (the InnerTube API of its web page, no key): the first of
-  ten results on the artist's channel (the "verified artist" badge, VEVO, a
-  verified channel with the artist's name, or a channel named after the artist
-  whose video is called "official video") whose title has the track's and no
-  lyric, live, audio or cover words, and whose length is from 10 s shorter to
-  2 min longer than the track's; each checked with YouTube's oEmbed;
+  ten results whose channel's name has the artist's (spaces aside, or
+  the Russian name in Latin letters) and whose
+  title has the track's and no
+  lyric, live, audio or cover words, and whose length is within 30 s of the
+  track's; each checked with YouTube's oEmbed;
 - from Apple Music, the motion cover: the album on the iTunes Search API, then
   the HLS playlists linked on its music.apple.com page, of which the square one;
   and the artist's video for artists Yandex Music has none of: the artist's page,

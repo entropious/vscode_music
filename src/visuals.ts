@@ -56,6 +56,38 @@ function plain(s: string): string {
     .trim();
 }
 
+/**
+ * The ways Russian letters are spelled in Latin ones, a letter or two at a time: "кс" is also
+ * "x", "кв" also "qu". The name has "е" for "ё", so "е" may be "yo" too.
+ */
+const LATIN: Record<string, string[]> = {
+  а: ['a', 'u'], б: ['b'], в: ['v', 'w'], г: ['g', 'h'], д: ['d'], е: ['e', 'ye', 'ie', 'yo'], ж: ['zh', 'j', 'g'],
+  з: ['z', 's'], и: ['i', 'y', 'ee', 'ea'], й: ['y', 'i', 'j', ''], к: ['k', 'c'], л: ['l'], м: ['m'], н: ['n'],
+  о: ['o'], п: ['p'], р: ['r'], с: ['s', 'c'], т: ['t'], у: ['u', 'ou', 'oo'], ф: ['f', 'ph'],
+  х: ['h', 'kh', 'x'], ц: ['ts', 'c', 'tz'], ч: ['ch', 'tch'], ш: ['sh'], щ: ['shch', 'sch', 'sh'],
+  ъ: [''], ы: ['y', 'i'], ь: ['', 'i', 'y'], э: ['e'], ю: ['yu', 'iu', 'ju', 'u'], я: ['ya', 'ia', 'ja', 'a'],
+  кс: ['x'], кв: ['qu'],
+};
+
+/**
+ * Whether `text` holds `name` spelled in Latin letters, each Russian letter of it in any of its
+ * spellings: "zemfira" holds "земфира", "hochu" and "khochu" hold "хочу".
+ */
+function holdsInLatin(text: string, name: string): boolean {
+  const from = (at: number, letter: number): boolean => {
+    if (letter === name.length) {
+      return true;
+    }
+    const pair = name.slice(letter, letter + 2);
+    const ways: [string, number][] = [
+      ...(LATIN[pair] ?? []).map((spelling): [string, number] => [spelling, 2]),
+      ...(LATIN[name[letter]!] ?? [name[letter]!]).map((spelling): [string, number] => [spelling, 1]),
+    ];
+    return ways.some(([spelling, letters]) => text.startsWith(spelling, at) && from(at + spelling.length, letter + letters));
+  };
+  return !!name && [...Array(text.length).keys()].some((at) => from(at, 0));
+}
+
 /** Remembers each lookup's promise, so that a key is looked up once however often it's asked for. */
 class Cache<T> {
   private readonly items = new Map<string, Promise<T>>();
@@ -232,15 +264,12 @@ class GeniusVideos {
 
 /**
  * A song's official video found by searching YouTube itself, through the InnerTube API its web
- * page uses, which wants no key. Of the first results the first is taken whose channel is the
- * artist's (YouTube's "verified artist" badge, a VEVO channel, a verified channel named as the
- * artist, or a channel named after the artist whose video is called official), whose title holds the song's title and none of the words of lyric, live, audio, cover
- * and the like uploads, and whose length is near the track's: a clip may run longer, with an intro
- * or an outro.
+ * page uses, which wants no key. Of the first results the first is taken whose channel's name
+ * holds the artist's name, whose title holds the song's title and none of the words of lyric,
+ * live, audio, cover and the like uploads, and whose length is within 30 s of the track's.
  */
 class YouTubeSearch {
   private readonly cache = new Cache<string | undefined>();
-  private static readonly OFFICIAL = /official\s+(music\s+)?video|официальн\S*\s+(клип|видео)/i;
   private static readonly UNWANTED =/\b(lyrics?|live|audio|cover|karaoke|visuali[sz]er|slowed|sped|remix|instrumental|unofficial|fan|reaction|teaser|trailer|behind)\b|текст|концерт|аудио|кавер|караоке|пароди|лайв|выступлен/i;
 
   youtubeId(artist: string, title: string, seconds?: number): Promise<string | undefined> {
@@ -282,24 +311,18 @@ class YouTubeSearch {
     // Words of the title itself ("Live Forever") don't count against a video.
     const titleWords = new Set(t.split(' '));
     const rest = (name: string) => plain(name).split(' ').filter((w) => !titleWords.has(w)).join(' ');
+    // Spaces don't count in the channel's name ("ArtistVEVO", "КРОУ CROW"), and a Russian artist's
+    // channel may spell the name in Latin letters ("Zemfira" for "Земфира").
+    const artistKey = by.replace(/ /g, '');
     for (const v of videos) {
       const name = String(v.title?.runs?.map((r: any) => r.text).join('') ?? v.title?.simpleText ?? '');
-      const channel = String(v.ownerText?.runs?.[0]?.text ?? '');
-      const badges: string[] = (v.ownerBadges ?? []).map((b: any) => String(b.metadataBadgeRenderer?.style ?? ''));
-      const verified = badges.some((b) => b.startsWith('BADGE_STYLE_TYPE_VERIFIED'));
-      // A channel without a badge passes when it is named after the artist and calls the video
-      // official: "КРОУ CROW" with "КРОУ - Миру -мир (official video)".
-      const named = !!by && (plain(channel) === by || plain(channel).startsWith(`${by} `));
-      const own =
-        badges.includes('BADGE_STYLE_TYPE_VERIFIED_ARTIST') ||
-        /vevo$/i.test(channel.replace(/\s+/g, '')) ||
-        (verified && !!by && plain(channel).replace(/ /g, '') === by.replace(/ /g, '')) ||
-        (named && YouTubeSearch.OFFICIAL.test(name));
-      if (!own || !t || !plain(name).includes(t) || YouTubeSearch.UNWANTED.test(rest(name))) {
+      const channel = plain(String(v.ownerText?.runs?.[0]?.text ?? '')).replace(/ /g, '');
+      const ownChannel = channel.includes(artistKey) || holdsInLatin(channel, artistKey);
+      if (!artistKey || !ownChannel || !t || !plain(name).includes(t) || YouTubeSearch.UNWANTED.test(rest(name))) {
         continue;
       }
       const length = YouTubeSearch.seconds(String(v.lengthText?.simpleText ?? ''));
-      if (seconds && length !== undefined && (length < seconds - 10 || length > seconds + 120)) {
+      if (seconds && length !== undefined && Math.abs(length - seconds) > 30) {
         continue;
       }
       return typeof v.videoId === 'string' ? v.videoId : undefined;
