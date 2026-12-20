@@ -139,6 +139,15 @@ final class VideoStage {
 
     private var active: Bool { playing && visible }
 
+    /// The track's music video is ready to fill the screen, whether or not the music is paused.
+    var hasMusicVideo: Bool {
+        guard place == .background else { return false }
+        switch visual {
+        case .youtube, .file(_, musicVideo: true): return true
+        default: return false
+        }
+    }
+
     /// Puts the video shown now on the disliked list and takes it away; the track keeps its cover.
     func dislike() {
         guard let visual else { return }

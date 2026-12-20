@@ -80,6 +80,7 @@ struct WindowContent: View {
                 keepAwake(playing && model.link == .connected)
             }
             .onChange(of: model.status) { videos.keepInStep() }
+            .onChange(of: videos.hasMusicVideo) { _, video in DockIcon.show(video: video) }
             .onChange(of: model.videoFront) { _, front in
                 if front, model.showsVideoInFront { rest() }
             }
