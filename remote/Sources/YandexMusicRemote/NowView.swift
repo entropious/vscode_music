@@ -412,6 +412,21 @@ struct InfoView: View {
                 }
                 .buttonStyle(PressStyle())
             }
+            if let search = model.current?.youtubeSearch {
+                Button {
+                    NSWorkspace.shared.open(search)
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "magnifyingglass").font(.system(size: 18, weight: .semibold))
+                        Text("YouTube").font(Fonts.sans(19, .medium)).fixedSize()
+                    }
+                    .padding(.horizontal, 22)
+                    .frame(height: 52)
+                    .chip(Capsule(), border: .white.opacity(0.22))
+                }
+                .buttonStyle(PressStyle())
+                .help("Search YouTube for the track's music video")
+            }
             if model.current != nil, let info = model.state?.streamInfo {
                 Text(info.replacingOccurrences(of: "MP3 ", with: "MP3 · "))
                     .font(Fonts.mono(17))

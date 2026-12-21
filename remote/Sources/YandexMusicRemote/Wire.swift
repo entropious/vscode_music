@@ -103,6 +103,14 @@ struct Track: Codable, Sendable, Equatable, Identifiable {
     var fullTitle: String { version.map { "\(title) (\($0))" } ?? title }
     var artistLine: String { artists.map(\.name).joined(separator: ", ") }
     func cover(_ size: Int) -> URL? { coverURL(coverUri, size) }
+
+    /// YouTube's search for the track's music video, by the query the player service searches with.
+    var youtubeSearch: URL? {
+        var page = URLComponents(string: "https://www.youtube.com/results")
+        let query = [artists.first?.name, title, "official video"].compactMap { $0 }.joined(separator: " ")
+        page?.queryItems = [URLQueryItem(name: "search_query", value: query)]
+        return page?.url
+    }
 }
 
 struct Playlist: Codable, Sendable, Equatable {
