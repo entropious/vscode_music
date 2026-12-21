@@ -107,7 +107,10 @@ storage folder (`~/Library/Application Support/Yandex Music Remote`) of its own.
 without a window keeps its settings in `service-settings.json` in its storage and its token
 in the login keychain (`security`, item `vscode-yandex-music`, account `token-<socket id>`:
 one per VS Code profile and one for the app, so none overwrites another's token), and reads
-both when it starts. Without a token the app shows its sign-in: on `signIn` the service opens
+both when it starts. Every service also keeps its queue, the track and its position in
+`service-queue.json` there (a few seconds after each change and when it exits) and takes them
+back, paused, when it starts, unless a window has handed over its queue first. Without a token
+the app shows its sign-in: on `signIn` the service opens
 the Yandex sign-in page in a Chromium window with a profile of its own next to its log
 (`src/browserAuth.ts`, as the extension's sign-in), catches the redirect, exchanges the code
 and keeps the token, telling the app with `signInStatus`.

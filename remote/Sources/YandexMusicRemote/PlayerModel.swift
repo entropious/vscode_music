@@ -20,7 +20,6 @@ struct Toast: Equatable {
 @Observable
 final class PlayerModel {
     private static let searchDelay: TimeInterval = 0.45
-    private static let videoFrontKey = "videoInFront"
 
     var link: LinkState = .starting
     var state: SharedState?
@@ -42,8 +41,9 @@ final class PlayerModel {
     private var accountRequested = false
     private var lastError: String?
     private var searchWork: DispatchWorkItem?
-    /// Whether videos are wanted in front of the player, as the Video button left it: kept across tracks and launches.
-    var videoFront = UserDefaults.standard.bool(forKey: PlayerModel.videoFrontKey)
+    /// Whether videos are wanted in front of the player: on at each launch, and as the Video button
+    /// left it across tracks until the app quits.
+    var videoFront = true
     /// Where the current track's video plays, once it has started loading.
     var videoPlace: VideoPlace?
     var heartBeat = 0
@@ -317,7 +317,6 @@ final class PlayerModel {
     /// Brings the background video to the front, over the whole player, or puts it back.
     func setVideoFront(_ front: Bool) {
         videoFront = front
-        UserDefaults.standard.set(front, forKey: Self.videoFrontKey)
         if front { openDrawer(false) }
     }
 

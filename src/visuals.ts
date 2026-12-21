@@ -33,12 +33,41 @@ export interface VisualsOptions {
 const TIMEOUT_MS = 15000;
 const USER_AGENT = 'vscode-yandex-music (https://github.com/entropious/vscode_music)';
 
+/** A server's answer other than 2xx. */
+class HttpError extends Error {
+  readonly status: number;
+
+  constructor(host: string, status: number) {
+    super(`${host} answered ${status}`);
+    this.status = status;
+  }
+}
+
 async function getText(url: string, headers: Record<string, string> = {}): Promise<string> {
   const res = await fetch(url, { headers: { 'User-Agent': USER_AGENT, ...headers }, signal: AbortSignal.timeout(TIMEOUT_MS) });
   if (!res.ok) {
-    throw new Error(`${new URL(url).host} answered ${res.status}`);
+    throw new HttpError(new URL(url).host, res.status);
   }
   return res.text();
+}
+
+/** Delays before trying a failed request again: a timeout or a dropped connection often passes then. */
+const RETRY_DELAYS_MS = [2000, 5000];
+
+/** `attempt`, tried again after each of RETRY_DELAYS_MS while it fails; the last failure is thrown. */
+async function retrying<T>(attempt: () => Promise<T>): Promise<T> {
+  for (let i = 0; ; i++) {
+    try {
+      return await attempt();
+    } catch (e) {
+      const delay = RETRY_DELAYS_MS[i];
+      // A 4xx is the server's answer, not a passing failure.
+      if (delay === undefined || (e instanceof HttpError && e.status < 500 && e.status !== 429)) {
+        throw e;
+      }
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
 }
 
 async function getJson(url: string): Promise<any> {
@@ -100,8 +129,15 @@ class Cache<T> {
   get(key: string, load: () => Promise<T>): Promise<T> {
     let item = this.items.get(key);
     if (!item) {
-      item = load();
+      const loading = load();
+      item = loading;
       this.items.set(key, item);
+      // A failed lookup is forgotten, so the next track that wants it looks it up again.
+      loading.catch(() => {
+        if (this.items.get(key) === loading) {
+          this.items.delete(key);
+        }
+      });
       if (this.items.size > this.limit) {
         this.items.delete(this.items.keys().next().value as string);
       }
@@ -223,7 +259,14 @@ class YouTubeCheck {
   isVideo(id: string): Promise<boolean> {
     return this.cache.get(id, async () => {
       const q = new URLSearchParams({ url: `https://www.youtube.com/watch?v=${id}`, format: 'json' });
-      const info = await getJson(`https://www.youtube.com/oembed?${q}`).catch(() => undefined);
+      // YouTube answers 4xx for a video that is gone or can't be embedded; any other failure is
+      // thrown, so the video is checked again later instead of being taken for gone.
+      const info = await retrying(() => getJson(`https://www.youtube.com/oembed?${q}`)).catch((e) => {
+        if (e instanceof HttpError && e.status < 500 && e.status !== 429) {
+          return undefined;
+        }
+        throw e;
+      });
       if (!info) {
         return false;
       }
@@ -281,19 +324,22 @@ class YouTubeSearch {
 
   youtubeId(artist: string, title: string, seconds?: number): Promise<string | undefined> {
     return this.cache.get(`${artist}\n${title}`, async () => {
-      const res = await fetch('https://www.youtube.com/youtubei/v1/search?prettyPrint=false', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)' },
-        body: JSON.stringify({
-          context: { client: { clientName: 'WEB', clientVersion: '2.20261201.00.00', hl: 'en', gl: 'US' } },
-          query: `${artist} ${title} official video`,
-          params: 'EgIQAQ%3D%3D', // videos only
-        }),
-        signal: AbortSignal.timeout(TIMEOUT_MS),
+      const answer = await retrying(async () => {
+        const res = await fetch('https://www.youtube.com/youtubei/v1/search?prettyPrint=false', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)' },
+          body: JSON.stringify({
+            context: { client: { clientName: 'WEB', clientVersion: '2.20261201.00.00', hl: 'en', gl: 'US' } },
+            query: `${artist} ${title} official video`,
+            params: 'EgIQAQ%3D%3D', // videos only
+          }),
+          signal: AbortSignal.timeout(TIMEOUT_MS),
+        });
+        if (!res.ok) {
+          throw new HttpError('YouTube search', res.status);
+        }
+        return res.json();
       });
-      if (!res.ok) {
-        throw new Error(`YouTube search answered ${res.status}`);
-      }
       const videos: any[] = [];
       const collect = (node: any) => {
         if (Array.isArray(node)) {
@@ -306,7 +352,7 @@ class YouTubeSearch {
           }
         }
       };
-      collect(await res.json());
+      collect(answer);
       // The search names an auto-generated "Artist - Topic" channel just "Artist": only oEmbed
       // tells such a still frame from a video, so the candidates are checked in turn.
       for (const id of YouTubeSearch.candidates(videos.slice(0, 10), artist, title, seconds)) {
@@ -383,6 +429,8 @@ export class VisualsLookup {
   /** Calls `update` with the visuals found so far, every time a source adds to them. */
   async lookUp(track: Track, update: (visuals: TrackVisuals) => void): Promise<void> {
     const found: TrackVisuals = {};
+    const started = Date.now();
+    const seconds = () => `${((Date.now() - started) / 1000).toFixed(1)} s`;
     const add = (part: TrackVisuals) => {
       if (Object.values(part).some((v) => v !== undefined)) {
         Object.assign(found, part);
@@ -419,13 +467,18 @@ export class VisualsLookup {
       tasks.push(['iTunes music video', async () => add({ musicVideo: await this.appleVideos.video(artist.name, track.title) })]);
       /** A YouTube video found, unless it is only the cover on a still frame. */
       const video = async (id: string | undefined) => (id && (await this.youtube.isVideo(id)) ? id : undefined);
-      tasks.push(['Wikidata', async () => add({ youtubeId: await video(await this.wikidata.youtubeId(artist.name, track.title)) })]);
+      /** Logs which video a source found for the track, and how long it took. */
+      const report = (source: string, id: string | undefined) => {
+        this.log.debug(`visuals: ${source} of ${track.id}: ${id ? `video ${id}` : 'no video'} in ${seconds()}`);
+        return id;
+      };
+      tasks.push(['Wikidata', async () => add({ youtubeId: report('Wikidata', await video(await this.wikidata.youtubeId(artist.name, track.title))) })]);
       const geniusToken = opts.geniusToken;
       if (geniusToken) {
         tasks.push([
           'Genius',
           async () => {
-            const id = await video(await this.genius.youtubeId(geniusToken, artist.name, track.title));
+            const id = report('Genius', await video(await this.genius.youtubeId(geniusToken, artist.name, track.title)));
             // Wikidata's link is the official video; Genius sometimes links a lyric video.
             if (!found.youtubeId) {
               add({ youtubeId: id });
@@ -436,8 +489,8 @@ export class VisualsLookup {
       tasks.push([
         'YouTube search',
         async () => {
-          const seconds = track.durationMs ? track.durationMs / 1000 : undefined;
-          const id = await this.youtubeSearch.youtubeId(artist.name, track.title, seconds);
+          const length = track.durationMs ? track.durationMs / 1000 : undefined;
+          const id = report('YouTube search', await this.youtubeSearch.youtubeId(artist.name, track.title, length));
           // Wikidata's and Genius's links come first: they name the video, the search guesses it.
           if (!found.youtubeId) {
             add({ youtubeId: id });
@@ -445,7 +498,7 @@ export class VisualsLookup {
         },
       ]);
     }
-    await Promise.all(tasks.map(([name, task]) => task().catch((e) => this.log.debug(`visuals: ${name} of ${track.id}: ${e instanceof Error ? e.message : String(e)}`))));
+    await Promise.all(tasks.map(([name, task]) => task().catch((e) => this.log.debug(`visuals: ${name} of ${track.id}: ${e instanceof Error ? e.message : String(e)} after ${seconds()}`))));
   }
 
   private genreMap(client: YandexMusicClient): Promise<Map<string, Genre>> {

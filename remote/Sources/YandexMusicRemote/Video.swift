@@ -1,5 +1,6 @@
 import AVFoundation
 import Observation
+import OSLog
 import SwiftUI
 
 /// One video to show for a track: a file or an HLS stream, or a music video on YouTube, whose
@@ -75,28 +76,56 @@ enum YouTubeStreams {
 
     static var available: Bool { tool != nil }
 
+    /// How long yt-dlp may take before it is stopped.
+    private static let timeout: TimeInterval = 60
+    private static let log = Logger(subsystem: "net.entro.yandex-music-remote", category: "video")
+
     @MainActor static func stream(_ id: String) async -> URL? {
         if let known = found[id], Date().timeIntervalSince(known.at) < keep { return known.url }
         guard let tool else { return nil }
-        let url = await Task.detached { run(tool, id) }.value
-        if let url { found[id] = (url, Date()) }
-        return url
+        let started = Date()
+        let result = await Task.detached { run(tool, id) }.value
+        let took = String(format: "%.1f s", Date().timeIntervalSince(started))
+        switch result {
+        case .success(let url):
+            log.info("yt-dlp found the stream of \(id, privacy: .public) in \(took, privacy: .public)")
+            found[id] = (url, Date())
+            return url
+        case .failure(let error):
+            log.error("yt-dlp failed on \(id, privacy: .public) after \(took, privacy: .public): \(error.text, privacy: .public)")
+            return nil
+        }
     }
 
-    private static func run(_ tool: URL, _ id: String) -> URL? {
+    struct Failure: Error {
+        let text: String
+    }
+
+    private static func run(_ tool: URL, _ id: String) -> Result<URL, Failure> {
         let ytDlp = Process()
         ytDlp.executableURL = tool
         ytDlp.arguments = [
             "-q", "--no-warnings", "--no-playlist", "-f", format, "--get-url", "https://www.youtube.com/watch?v=\(id)",
         ]
         let output = Pipe()
+        let errors = Pipe()
         ytDlp.standardOutput = output
-        ytDlp.standardError = FileHandle.nullDevice
-        guard (try? ytDlp.run()) != nil else { return nil }
+        ytDlp.standardError = errors
+        do { try ytDlp.run() } catch { return .failure(Failure(text: error.localizedDescription)) }
+        let stop = DispatchWorkItem { if ytDlp.isRunning { ytDlp.terminate() } }
+        DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: stop)
         let data = output.fileHandleForReading.readDataToEndOfFile()
+        let errorText = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         ytDlp.waitUntilExit()
-        guard ytDlp.terminationStatus == 0, let text = String(data: data, encoding: .utf8) else { return nil }
-        return text.split(separator: "\n").first.flatMap { URL(string: String($0)) }
+        stop.cancel()
+        if ytDlp.terminationReason == .uncaughtSignal {
+            return .failure(Failure(text: "stopped after \(Int(timeout)) s"))
+        }
+        let lastError = errorText.split(separator: "\n").last.map(String.init) ?? "exit \(ytDlp.terminationStatus)"
+        guard ytDlp.terminationStatus == 0,
+            let url = String(decoding: data, as: UTF8.self).split(separator: "\n").first.flatMap({ URL(string: String($0)) })
+        else { return .failure(Failure(text: lastError)) }
+        return .success(url)
     }
 }
 
@@ -166,9 +195,17 @@ final class VideoStage {
         case .youtube(let id):
             let key = key
             Task {
-                guard let url = await YouTubeStreams.stream(id), self.key == key else { return }
-                inStep = true
-                load(url, background: true)
+                // yt-dlp fails now and then on a slow network: it is tried again after these delays.
+                for delay in [0, 5, 15] {
+                    try? await Task.sleep(for: .seconds(delay))
+                    guard self.key == key else { return }
+                    if let url = await YouTubeStreams.stream(id) {
+                        guard self.key == key else { return }
+                        inStep = true
+                        load(url, background: true)
+                        return
+                    }
+                }
             }
         case nil:
             break

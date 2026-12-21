@@ -17,7 +17,7 @@ import * as net from 'net';
 import * as path from 'path';
 import { AiChecker } from './aiMarks';
 import { YandexMusicClient, artistLine, fullTitle } from './api';
-import { type AudioOutput, type Logger, PlayerCore, REMOTE_METHODS, errorText } from './core';
+import { type AudioOutput, type Logger, PlayerCore, REMOTE_METHODS, type SharedState, errorText } from './core';
 import { CALLBACK, authorization, captureNavigation, exchangeCode, findChromium } from './browserAuth';
 import { Broadcaster, type Message, PROTOCOL, type ServiceSettings, readMessages, send, serviceBuild } from './protocol';
 import { VisualsLookup } from './visuals';
@@ -329,6 +329,51 @@ core.waveSettings = loadWaveSettings(path.dirname(logFile));
 const loaded = loadSettings().catch((e) => log.warn(`settings: can't load them: ${errorText(e)}`));
 core.onDidChange(() => broadcaster.broadcast(clients, core.sharedState(), core.status));
 
+/**
+ * The queue, the track in it and where it was, kept between runs, so that after a restart the
+ * service has the music that played before, paused at the same place.
+ */
+const QUEUE_FILE = path.join(path.dirname(logFile), 'service-queue.json');
+type SavedQueue = Pick<SharedState, 'queue' | 'index' | 'source' | 'wave'> & { position: number; duration: number; trackId?: string };
+let queueSave: ReturnType<typeof setTimeout> | undefined;
+
+function savedQueue(): string | undefined {
+  const s = core.sharedState();
+  if (s.index < 0) {
+    return undefined;
+  }
+  const { position, duration, trackId } = core.status;
+  const saved: SavedQueue = { queue: s.queue, index: s.index, source: s.source, wave: s.wave, position, duration, trackId };
+  return JSON.stringify(saved);
+}
+
+core.onDidChange(() => {
+  queueSave ??= setTimeout(() => {
+    queueSave = undefined;
+    const json = savedQueue();
+    if (json) {
+      void fs.promises.writeFile(QUEUE_FILE, json).catch((e) => log.warn(`queue: can't save it: ${errorText(e)}`));
+    }
+  }, 5000);
+});
+
+/** Takes the queue of the last run, unless a window has already handed over its own. */
+async function restoreQueue(): Promise<void> {
+  let saved: SavedQueue;
+  try {
+    saved = JSON.parse(await fs.promises.readFile(QUEUE_FILE, 'utf8'));
+  } catch {
+    return; // never saved
+  }
+  if (core.index >= 0 || !saved.queue?.length || saved.index < 0 || saved.index >= saved.queue.length) {
+    return;
+  }
+  core.applySharedState({ ...core.sharedState(), queue: saved.queue, index: saved.index, source: saved.source, wave: saved.wave });
+  core.applyPlaybackStatus({ ...core.status, playing: false, position: saved.position, duration: saved.duration, trackId: saved.trackId });
+  log.info(`service: took the queue of the last run, ${saved.queue.length} tracks, at track ${saved.index + 1}`);
+}
+void loaded.then(restoreQueue).catch((e) => log.warn(`queue: can't restore it: ${errorText(e)}`));
+
 /** Track last shown in Now Playing; it's announced once the stream has been handed to the player. */
 let announced: string | undefined;
 core.onDidChange(() => {
@@ -446,8 +491,20 @@ async function signInInBrowser(socket: net.Socket): Promise<void> {
   }
 }
 
+// Logging out, a restart and the remote's reinstall stop the service with a signal.
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));
+
 function shutdown(reason: string): void {
   log.info(`service: exiting (${reason})`);
+  const queue = savedQueue();
+  if (queue) {
+    try {
+      fs.writeFileSync(QUEUE_FILE, queue);
+    } catch (e) {
+      log.warn(`queue: can't save it: ${errorText(e)}`);
+    }
+  }
   audio.stop();
   server.close();
   setTimeout(() => process.exit(0), 200);
