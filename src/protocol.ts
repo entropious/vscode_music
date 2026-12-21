@@ -122,6 +122,24 @@ export function socketPathFor(storageDir: string, kind: 'windows' | 'service' = 
   return process.platform === 'win32' ? `\\\\.\\pipe\\${name}` : path.join(os.tmpdir(), `${name}.sock`);
 }
 
+/**
+ * The sockets of the player service that the macOS Yandex Music Remote app runs itself
+ * (remote/Sources/YandexMusicRemote/Launch.swift names them), in the same temporary folder.
+ */
+export function appServiceSockets(): string[] {
+  if (process.platform !== 'darwin') {
+    return [];
+  }
+  try {
+    return fs
+      .readdirSync(os.tmpdir())
+      .filter((name) => name.startsWith('yandex-music-remote-service-') && name.endsWith('.sock'))
+      .map((name) => path.join(os.tmpdir(), name));
+  } catch {
+    return [];
+  }
+}
+
 export function readMessages(socket: net.Socket, onMessage: (m: Message) => void): void {
   let buffer = '';
   socket.setEncoding('utf8');

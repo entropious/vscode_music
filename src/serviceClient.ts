@@ -5,7 +5,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import type { RemoteMethod } from './core';
 import type { Player } from './player';
-import { type Message, OutdatedWindowError, type ServiceSettings, readMessages, send } from './protocol';
+import { type Message, OutdatedWindowError, PROTOCOL, type ServiceSettings, appServiceSockets, readMessages, send } from './protocol';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -24,11 +24,15 @@ export interface ServicePaths {
 
 /**
  * A window's connection to the macOS player service. While the service runs, the window is its
- * remote. The service is started by the first command that needs audio, and it receives this
- * window's queue so playback continues from what the window was showing.
+ * remote. When the Yandex Music Remote app runs a service of its own, the window joins that one
+ * as a remote, without its token and settings, which stay the app's. Otherwise the window's own
+ * service is started by the first command that needs audio, and it receives this window's queue
+ * so playback continues from what the window was showing.
  */
 export class ServiceClient implements vscode.Disposable {
   private socket?: net.Socket;
+  /** The connection is to the app's service, which takes no settings from a window. */
+  private onAppService = false;
   private readonly pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
   private nextCallId = 1;
   private starting?: Promise<void>;
@@ -74,7 +78,7 @@ export class ServiceClient implements vscode.Disposable {
   /** Sends the current token and settings to the service. */
   async sendSettings(): Promise<void> {
     const socket = this.socket;
-    if (socket) {
+    if (socket && !this.onAppService) {
       send(socket, { type: 'hello', settings: await this.settings() });
     }
   }
@@ -120,18 +124,28 @@ export class ServiceClient implements vscode.Disposable {
   }
 
   /**
-   * Connects to the service. The connection counts only once the service welcomes this window's
-   * hello; a service that speaks a newer protocol answers `outdated` instead, and this window
-   * then asks to be reloaded. With `adopt`, hands over this window's queue, which the service
-   * takes only if it has none of its own yet.
+   * Connects to the app's service if it runs, or else to this window's own. The connection counts
+   * only once the service welcomes this window's hello (or attach); a service of its own that
+   * speaks a newer protocol answers `outdated` instead, and this window then asks to be reloaded.
+   * An app's service that does is passed over. With `adopt`, hands over this window's queue to
+   * its own service, which takes it only if it has none of its own yet.
    */
   private async connect(adopt: boolean): Promise<'connected' | 'absent' | 'outdated'> {
+    for (const appSocket of appServiceSockets()) {
+      if ((await this.connectTo(appSocket, undefined, false)) === 'connected') {
+        return 'connected';
+      }
+    }
+    return this.connectTo(this.socketPath, await this.settings(), adopt);
+  }
+
+  /** Joins the service at `socketPath`: with a hello carrying `settings`, or as a remote app without them. */
+  private async connectTo(socketPath: string, settings: ServiceSettings | undefined, adopt: boolean): Promise<'connected' | 'absent' | 'outdated'> {
     if (this.socket) {
       return 'connected';
     }
-    const settings = await this.settings();
     return new Promise((resolve) => {
-      const socket = net.connect(this.socketPath);
+      const socket = net.connect(socketPath);
       let settled = false;
       // The service sends its state on connect, before the welcome; it's applied once welcomed.
       const early: Message[] = [];
@@ -146,7 +160,7 @@ export class ServiceClient implements vscode.Disposable {
       const timer = setTimeout(fail, 2000);
       socket.on('error', fail);
       socket.on('close', () => (settled ? this.onClosed(socket) : fail()));
-      socket.once('connect', () => send(socket, { type: 'hello', settings }));
+      socket.once('connect', () => send(socket, settings ? { type: 'hello', settings } : { type: 'attach', protocol: PROTOCOL }));
       readMessages(socket, (m) => {
         if (settled) {
           this.onMessage(m);
@@ -156,8 +170,13 @@ export class ServiceClient implements vscode.Disposable {
           settled = true;
           clearTimeout(timer);
           socket.destroy();
-          this.markOutdated();
-          resolve('outdated');
+          if (settings) {
+            this.markOutdated();
+            resolve('outdated');
+          } else {
+            this.player.log.info(`Service: the app's service at ${socketPath} speaks another protocol; using this window's own`);
+            resolve('absent');
+          }
           return;
         }
         if (m.type !== 'welcome') {
@@ -175,9 +194,12 @@ export class ServiceClient implements vscode.Disposable {
           send(socket, { type: 'adopt', state: this.player.sharedState(), status: this.player.playbackStatus });
         }
         this.socket = socket;
+        this.onAppService = !settings;
         this.player.setRemote({ call: (method, args) => this.call(method, args) });
         early.forEach((e) => this.onMessage(e));
-        this.player.log.info('Service: connected; the music plays in the background service');
+        this.player.log.info(
+          settings ? 'Service: connected; the music plays in the background service' : `Service: connected to Yandex Music Remote's service at ${socketPath}`,
+        );
         resolve('connected');
       });
     });
@@ -242,6 +264,7 @@ export class ServiceClient implements vscode.Disposable {
       return;
     }
     this.socket = undefined;
+    this.onAppService = false;
     this.pending.forEach((p) => p.reject(new Error('The player service has stopped')));
     this.pending.clear();
     if (!this.disposed) {

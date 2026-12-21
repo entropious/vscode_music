@@ -94,7 +94,10 @@ catch the video, which AVPlayer draws in its own layer).
 
 The app attaches to a service a VS Code window runs (`vscode-yandex-music-service-*.sock`
 in the temporary folder) when there is one, so the app and the windows play the same music.
-Without one it starts a service itself (`Launch.swift`). The copy the extension carries
+Without one it starts a service itself (`Launch.swift`). A window, in turn, joins a service the
+app runs (`yandex-music-remote-service-*.sock`) when there is one, with `attach` like the app
+and without its token and settings, and starts its own only when there is none
+(`src/serviceClient.ts`). The copy the extension carries
 starts the extension's: it finds the newest copy of the extension in `~/.vscode/extensions`
 (or Insiders, Cursor, VSCodium, Windsurf), computes the socket the windows of that editor
 look at from its global storage folder, and runs the extension's `out/service.js` with that
