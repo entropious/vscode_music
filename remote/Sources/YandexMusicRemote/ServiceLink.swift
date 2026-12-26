@@ -90,6 +90,12 @@ final class ServiceLink {
         write(["type": .string("signIn"), "cancel": .bool(cancel)])
     }
 
+    /// Gives the service an IQAir API key for the AQI; an empty one removes it.
+    func setIqairKey(_ key: String) {
+        guard state == .connected else { return }
+        write(["type": .string("setIqairKey"), "key": .string(key)])
+    }
+
     @discardableResult
     func call(_ method: String, _ args: [JSON] = []) async throws -> JSON? {
         guard descriptor >= 0, state == .connected else {

@@ -146,8 +146,8 @@ clock fresh (`src/weather.ts`) and sends it in a `weather` message every quarter
 of an hour: the current conditions from the RSC stream of yandex.ru/pogoda (the
 `fact` JSON and the accessibility text, read as in the author's watch app;
 without a place Yandex picks it by the IP address and gives its coordinates),
-and the US AQI there from IQAir's `nearest_city` with the user's key, or else
-from Open-Meteo's air quality API. The key is kept like the Genius token
+and the US AQI there from IQAir's `nearest_city` with the user's key (no AQI
+without one). The key is kept like the Genius token
 (keychain item `vscode-yandex-music-iqair`).
 
 The remote plays one of them with AVPlayer (`Video.swift`), which plays the MP4

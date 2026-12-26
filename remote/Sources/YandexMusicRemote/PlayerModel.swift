@@ -90,6 +90,23 @@ final class PlayerModel {
         service.signIn(cancel: true)
     }
 
+    /// Asks for an IQAir API key, which the service shows the AQI by the clock with, and hands it over.
+    func askIqairKey() {
+        let alert = NSAlert()
+        alert.messageText = "IQAir API Key"
+        alert.informativeText =
+            "A key of the free Community plan at dashboard.iqair.com. The AQI by the clock comes from the nearest "
+            + "IQAir station with it; without it no AQI is shown. Leave empty to remove it."
+        let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
+        field.placeholderString = "Key"
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        service.setIqairKey(field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
     // MARK: - Derived
 
     var current: Track? { state?.current }
@@ -101,11 +118,22 @@ final class PlayerModel {
     func isLiked(_ track: Track) -> Bool { state?.liked.contains(track.baseId) ?? false }
     func isDisliked(_ track: Track) -> Bool { state?.disliked?.contains(track.baseId) ?? false }
     func aiMark(_ track: Track) -> AiMark? { state?.aiMarks?[track.baseId] }
-    var duration: Double { status.duration > 0 ? status.duration : (current?.durationMs ?? 0) / 1000 }
+    var duration: Double {
+        if clipSoundOn, let clip = videos?.clipDuration, clip > 0 { return clip }
+        return trackDuration
+    }
+    private var trackDuration: Double { status.duration > 0 ? status.duration : (current?.durationMs ?? 0) / 1000 }
 
+    /// Where the clip is while it plays with its sound, else the track.
     func position(at now: Date) -> Double {
+        if clipSoundOn, let videos { return videos.clipTime }
+        return trackPosition(at: now)
+    }
+
+    /// Where the track is, for the clip to keep in step with.
+    func trackPosition(at now: Date) -> Double {
         guard status.playing else { return status.position }
-        let length = duration
+        let length = trackDuration
         return min(status.position + now.timeIntervalSince(statusAt), length > 0 ? length : .infinity)
     }
 
@@ -223,7 +251,20 @@ final class PlayerModel {
         (try? JSONDecoder().decode(JSON.self, from: JSONEncoder().encode(value))) ?? .null
     }
 
-    func playPause() { run("playPause") }
+    /// The video stage, whose clip the controls work while it plays with its own sound.
+    @ObservationIgnored weak var videos: VideoStage?
+    /// The clip plays with its own sound: play, pause, the progress and seeking are the clip's.
+    var clipSoundOn: Bool { videos?.clipSound == true }
+    /// What the play button shows: the clip's playing while it has its sound, else the track's.
+    var showsPlaying: Bool { clipSoundOn ? videos?.clipPlaying == true : status.playing }
+
+    func playPause() {
+        if clipSoundOn {
+            videos?.toggleClipPause()
+            return
+        }
+        run("playPause")
+    }
     func nextTrack() { run("next") }
     func previous() { run("previous") }
     func dislike() { run("toggleDislike") }
@@ -248,7 +289,27 @@ final class PlayerModel {
         if let genre = visuals?.genre { play(.station(id: "genre:\(genre.id)", name: genre.title)) }
     }
 
+    /// The clip's sound came on: the track pauses. It went off: the track goes on from the clip's second.
+    func clipSound(_ on: Bool, at seconds: Double) {
+        if on {
+            if playing { run("playPause") }
+            return
+        }
+        let length = trackDuration
+        if length > 0, current != nil {
+            let target = min(length, max(0, seconds))
+            status.position = target
+            statusAt = Date()
+            run("seek", [.number(target)])
+        }
+        if !playing { run("playPause") }
+    }
+
     func seek(fraction: Double) {
+        if clipSoundOn {
+            videos?.seekClip(fraction: fraction)
+            return
+        }
         let length = duration
         guard length > 0, current != nil else { return }
         let target = min(1, max(0, fraction)) * length

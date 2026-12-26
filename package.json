@@ -198,7 +198,7 @@
         "yandexMusic.remote.weather": {
           "type": "boolean",
           "default": true,
-          "description": "Fullscreen remote: show the weather and the air quality (US AQI) by the clock. The weather comes from yandex.ru/pogoda, the AQI from Open-Meteo, or from the nearest IQAir station with a key set by Set IQAir Key for Air Quality."
+          "description": "Fullscreen remote: show the weather and the air quality (US AQI) by the clock. The weather comes from yandex.ru/pogoda, the AQI from the nearest IQAir station, once a key is set by Set IQAir Key for Air Quality."
         },
         "yandexMusic.remote.weatherLocation": {
           "type": "string",

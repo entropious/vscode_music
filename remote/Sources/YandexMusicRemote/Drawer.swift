@@ -45,7 +45,8 @@ struct DrawerView: View {
             }
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 4) {
+                    // Lazy: Liked runs to thousands of tracks, and only the rows in sight are built.
+                    LazyVStack(alignment: .leading, spacing: 4) {
                         switch model.tab {
                         case .queue: queue
                         case .liked: liked

@@ -127,11 +127,15 @@ sound, in this order:
 
 A video that fills the background brings up **Video** among the buttons at the
 top: it shows the whole video, not dimmed, with the clock on top and the player
-at the bottom; **Track** (or `Esc`) puts it back in the background. The choice
-stays: while it is on, every next video comes to the front at once, also after
-the app is restarted. Right of **Video**, the dislike button (the same as the track's) dislikes the
-video: it goes away, the track shows its cover, and that video is never shown
-again; a video from YouTube also gets a button that opens it there.
+at the bottom; **Track** (or `Esc`) puts it back in the background. Each launch
+starts with **Video** on; **Track** holds until the app quits. Right of **Video**,
+the dislike button (the same as the track's) dislikes the video: it goes away,
+the track shows its cover, and that video is never shown again. A video from
+YouTube also gets a button that opens it there, and a speaker button that plays
+the clip with its own sound from the frame it shows, the track paused: play,
+pause and the progress bar then work the clip, and turning the sound off goes
+back to the track from the clip's second. **YouTube** next to the title searches
+YouTube for the track's video.
 
 Next to the title, the album's genre starts that genre's radio. Videos and the
 genre are looked up only while the remote's window is open and in sight, not
@@ -150,11 +154,11 @@ the remote plays no videos.
 
 **Weather.** Next to the clock the remote shows the weather now and the air
 quality: the sky and the temperature from [Yandex Weather](https://yandex.ru/pogoda),
-and the US AQI with a dot of its level's color, from [Open-Meteo](https://open-meteo.com)'s
-air quality model, or from the nearest [IQAir](https://www.iqair.com) station once
-you enter an IQAir API key (the free Community plan at
+and the US AQI with a dot of its level's color, from the nearest
+[IQAir](https://www.iqair.com) station once you enter an IQAir API key (the free Community plan at
 [dashboard.iqair.com](https://dashboard.iqair.com)) with **Yandex Music: Set IQAir
-Key for Air Quality**. Hover over it for the place, the feel and where the AQI comes
+Key for Air Quality**, or in the remote itself by clicking the weather (or **Set
+IQAir Key…** in its app menu) when it runs its own service. Hover over it for the place, the feel and where the AQI comes
 from. The place is the one Yandex finds by your IP address, unless you set
 `yandexMusic.remote.weatherLocation` to `latitude,longitude`. The weather is fetched
 every quarter of an hour while the remote's window is in sight; turn it off with

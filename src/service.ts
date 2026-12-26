@@ -580,6 +580,12 @@ async function execute(socket: net.Socket, m: Message): Promise<void> {
       }
       weather.want(remoteApps.size > 0);
       return;
+    case 'setIqairKey':
+      settings = { ...settings, iqairKey: m.key.trim() || undefined };
+      await saveSettings(settings);
+      weatherSettingsChanged();
+      log.info(`service: ${settings.iqairKey ? 'took an IQAir key' : 'removed the IQAir key'} from the remote app`);
+      return;
     case 'signIn':
       if (m.cancel) {
         signIn?.abort.abort();

@@ -107,7 +107,7 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
 
   /**
    * Keeps an IQAir API key, which the player service takes the air quality by the remote's clock
-   * from the nearest IQAir station with; without it the AQI comes from Open-Meteo's model.
+   * from the nearest IQAir station with; without it no AQI is shown.
    */
   const setIqairKey = async () => {
     if (process.platform !== 'darwin') {
@@ -116,7 +116,7 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
     }
     const key = await vscode.window.showInputBox({
       title: 'IQAir API Key',
-      prompt: 'A key of the free Community plan at dashboard.iqair.com. The fullscreen remote shows the AQI of the nearest IQAir station with it, instead of Open-Meteo\'s. Leave empty to remove it.',
+      prompt: 'A key of the free Community plan at dashboard.iqair.com. The fullscreen remote shows the AQI of the nearest IQAir station with it; without it no AQI is shown. Leave empty to remove it.',
       password: true,
       ignoreFocusOut: true,
       validateInput: (v) => (!v || /^[\w-]+$/.test(v.trim()) ? undefined : 'A key has only letters, digits, _ and -.'),

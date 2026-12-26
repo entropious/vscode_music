@@ -47,7 +47,7 @@ export interface ServiceSettings {
   weather?: boolean;
   /** The weather's place, "lat,lon"; empty for the place Yandex finds by the IP address. */
   weatherLocation?: string;
-  /** IQAir's API key, for the air quality of the nearest IQAir station instead of Open-Meteo's model. */
+  /** IQAir's API key, for the air quality of the nearest IQAir station; without it there is none. */
   iqairKey?: string;
 }
 
@@ -83,6 +83,8 @@ export type Message =
   | { type: 'weather'; weather?: Weather }
   /** The fullscreen remote asks the service to sign in to Yandex in a browser window, or to stop. */
   | { type: 'signIn'; cancel?: boolean }
+  /** The fullscreen remote gives the service an IQAir API key for the AQI, or an empty one to remove it. */
+  | { type: 'setIqairKey'; key: string }
   /** Whether that sign-in is still running; the error when it failed. */
   | { type: 'signInStatus'; running: boolean; error?: string };
 

@@ -105,6 +105,19 @@ struct ClipView: View {
             .frame(height: 52)
             .foregroundStyle(Color.ink)
             .background(Color.accent, in: Capsule())
+            if videos.youtubePage != nil {
+                videoButton(help: videos.clipSound ? "Back to the track's sound" : "Play the clip's own sound from this frame") {
+                    videos.setClipSound(!videos.clipSound)
+                } icon: {
+                    if videos.clipSoundLoading {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: videos.clipSound ? "speaker.wave.2.fill" : "speaker.slash")
+                            .font(.system(size: 20, weight: .medium))
+                            .foregroundStyle(videos.clipSound ? Color.accent : .white)
+                    }
+                }
+            }
             if let page = videos.youtubePage {
                 videoButton(help: "Open the video on YouTube") {
                     NSWorkspace.shared.open(page)

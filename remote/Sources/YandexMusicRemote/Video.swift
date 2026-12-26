@@ -80,16 +80,23 @@ enum YouTubeStreams {
     private static let timeout: TimeInterval = 60
     private static let log = Logger(subsystem: "net.entro.yandex-music-remote", category: "video")
 
-    @MainActor static func stream(_ id: String) async -> URL? {
-        if let known = found[id], Date().timeIntervalSince(known.at) < keep { return known.url }
+    /// The clip's sound alone, as YouTube keeps it apart from the picture: AAC, which AVPlayer plays.
+    private static let soundFormat = "ba[ext=m4a]/ba[acodec^=mp4a]"
+
+    /// The video's picture stream, or its sound stream with `sound`.
+    @MainActor static func stream(_ id: String, sound: Bool = false) async -> URL? {
+        let cacheKey = sound ? "\(id) sound" : id
+        if let known = found[cacheKey], Date().timeIntervalSince(known.at) < keep { return known.url }
         guard let tool else { return nil }
         let started = Date()
-        let result = await Task.detached { run(tool, id) }.value
+        let chosen = sound ? soundFormat : format
+        let result = await Task.detached { run(tool, id, chosen) }.value
         let took = String(format: "%.1f s", Date().timeIntervalSince(started))
         switch result {
-        case .success(let url):
-            log.info("yt-dlp found the stream of \(id, privacy: .public) in \(took, privacy: .public)")
-            found[id] = (url, Date())
+        case .success(let (url, length)):
+            log.info("yt-dlp found the stream of \(cacheKey, privacy: .public) in \(took, privacy: .public)")
+            found[cacheKey] = (url, Date())
+            if let length { lengths[id] = length }
             return url
         case .failure(let error):
             log.error("yt-dlp failed on \(id, privacy: .public) after \(took, privacy: .public): \(error.text, privacy: .public)")
@@ -97,15 +104,24 @@ enum YouTubeStreams {
         }
     }
 
+    /// The videos' lengths as YouTube gives them, in seconds. The streams themselves may claim
+    /// twice as long, and past the real end they have no data.
+    @MainActor private static var lengths: [String: Double] = [:]
+
+    /// The video's real length, once its stream was found.
+    @MainActor static func length(_ id: String) -> Double? { lengths[id] }
+
     struct Failure: Error {
         let text: String
     }
 
-    private static func run(_ tool: URL, _ id: String) -> Result<URL, Failure> {
+    /// The stream's address and the video's length.
+    private static func run(_ tool: URL, _ id: String, _ format: String) -> Result<(URL, Double?), Failure> {
         let ytDlp = Process()
         ytDlp.executableURL = tool
         ytDlp.arguments = [
-            "-q", "--no-warnings", "--no-playlist", "-f", format, "--get-url", "https://www.youtube.com/watch?v=\(id)",
+            "-q", "--no-warnings", "--no-playlist", "-f", format, "-O", "%(duration)s", "-O", "%(url)s",
+            "https://www.youtube.com/watch?v=\(id)",
         ]
         let output = Pipe()
         let errors = Pipe()
@@ -122,10 +138,10 @@ enum YouTubeStreams {
             return .failure(Failure(text: "stopped after \(Int(timeout)) s"))
         }
         let lastError = errorText.split(separator: "\n").last.map(String.init) ?? "exit \(ytDlp.terminationStatus)"
-        guard ytDlp.terminationStatus == 0,
-            let url = String(decoding: data, as: UTF8.self).split(separator: "\n").first.flatMap({ URL(string: String($0)) })
+        let lines = String(decoding: data, as: UTF8.self).split(separator: "\n").map(String.init)
+        guard ytDlp.terminationStatus == 0, let url = lines.last.flatMap({ URL(string: $0) }), url.scheme != nil
         else { return .failure(Failure(text: lastError)) }
-        return .success(url)
+        return .success((url, lines.count > 1 ? Double(lines[0]) : nil))
     }
 }
 
@@ -166,7 +182,17 @@ final class VideoStage {
     private var observers: [NSKeyValueObservation] = []
     private var endObserver: NSObjectProtocol?
 
-    private var active: Bool { playing && visible }
+    /// The YouTube clip plays with its own sound, on its own, while the track is paused.
+    private(set) var clipSound = false
+    /// The stream with the clip's sound is being found.
+    private(set) var clipSoundLoading = false
+    /// The clip's sound came on (the track is to pause) or went off (the track is to go on from
+    /// the clip's second, given).
+    var onClipSound: (_ on: Bool, _ at: Double) -> Void = { _, _ in }
+    /// The clip with its sound came to its end.
+    var onClipEnd: () -> Void = {}
+
+    private var active: Bool { clipSound ? !clipPaused : playing && visible }
 
     /// The track's music video is ready to fill the screen, whether or not the music is paused.
     var hasMusicVideo: Bool {
@@ -213,11 +239,135 @@ final class VideoStage {
     }
 
     /// Follows the music: plays and pauses with it, and keeps a YouTube video at the track's position.
+    /// The track coming on again takes the clip's sound off.
     func follow(playing: Bool) {
         if playing != self.playing {
             self.playing = playing
+            if playing, clipSound { endClipSound() }
             apply()
         }
+    }
+
+    /// Plays the YouTube clip with its own sound from the frame it shows, the track paused; or
+    /// back to the track's sound from the clip's second.
+    func setClipSound(_ on: Bool) {
+        guard on != clipSound, !clipSoundLoading, case .youtube(let id) = visual, player != nil else { return }
+        guard on else {
+            let at = player?.currentTime().seconds ?? 0
+            endClipSound()
+            onClipSound(false, at)
+            return
+        }
+        clipSoundLoading = true
+        let key = key
+        Task {
+            guard let url = await YouTubeStreams.stream(id, sound: true), self.key == key else {
+                clipSoundLoading = false
+                return
+            }
+            let sound = AVPlayer(playerItem: AVPlayerItem(url: url))
+            for _ in 0..<100 where sound.currentItem?.status != .readyToPlay {
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            clipSoundLoading = false
+            guard self.key == key, sound.currentItem?.status == .readyToPlay, let player else { return }
+            // The frame shown now, which the sound starts at.
+            let at = player.currentTime()
+            soundPlayer = sound
+            inStep = false
+            clipSound = true
+            onClipSound(true, at.seconds)
+            await sound.seek(to: at, toleranceBefore: .zero, toleranceAfter: .zero)
+            guard self.key == key, clipSound else { return }
+            // The picture leads, waiting for its data as it does without sound; the sound follows it.
+            pictureWatch = player.observe(\.timeControlStatus) { [weak self] _, _ in
+                DispatchQueue.main.async { self?.followPicture() }
+            }
+            soundWatch = player.addPeriodicTimeObserver(
+                forInterval: CMTime(seconds: 1, preferredTimescale: 600),
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.followPicture() }
+            }
+            apply()
+            followPicture()
+        }
+    }
+
+    /// Watches whether the picture plays or waits, for the sound to do the same.
+    private var pictureWatch: NSKeyValueObservation?
+
+    /// The picture's time observer that keeps the sound in step.
+    private var soundWatch: Any?
+    /// The clip with its sound is paused by the player's play button.
+    private(set) var clipPaused = false
+
+    /// The clip plays with its sound now, not paused.
+    var clipPlaying: Bool { clipSound && !clipPaused }
+    /// Where the clip is, in seconds, while it plays with its sound.
+    var clipTime: Double { player?.currentTime().seconds ?? 0 }
+    /// The clip's length, in seconds; 0 until it is known. YouTube's own length wins over the
+    /// stream's, which may be twice as long.
+    var clipDuration: Double {
+        if case .youtube(let id) = visual, let length = YouTubeStreams.length(id) { return length }
+        guard let seconds = player?.currentItem?.duration.seconds, seconds.isFinite else { return 0 }
+        return seconds
+    }
+
+    /// The play button, while the clip plays with its sound: pauses the clip or plays it on.
+    func toggleClipPause() {
+        guard clipSound, let player else { return }
+        clipPaused.toggle()
+        if clipPaused { player.pause() } else { player.play() }
+        followPicture()
+    }
+
+    /// The progress bar, while the clip plays with its sound: moves the clip and its sound there.
+    func seekClip(fraction: Double) {
+        guard clipSound, let player, clipDuration > 0 else { return }
+        let target = CMTime(seconds: min(1, max(0, fraction)) * clipDuration, preferredTimescale: 600)
+        soundPlayer?.pause()
+        player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+            DispatchQueue.main.async { self?.followPicture() }
+        }
+    }
+
+    /// The clip's sound, which YouTube keeps apart from the picture, played beside it.
+    private var soundPlayer: AVPlayer?
+    /// The sound is put back to the picture's frame when it drifts this far from it.
+    private static let soundDrift: Double = 0.15
+
+    /// The sound does what the picture does: plays at its frame while it plays, and stops while it
+    /// is paused or waits for data.
+    private func followPicture() {
+        guard clipSound, let player, let soundPlayer else { return }
+        // The stream may run on past the clip's real end, with no picture there: the clip ends at it.
+        if clipDuration > 0, player.currentTime().seconds >= clipDuration - 0.25 {
+            endClipSound()
+            onClipEnd()
+            return
+        }
+        guard player.timeControlStatus == .playing else {
+            if soundPlayer.rate != 0 { soundPlayer.pause() }
+            return
+        }
+        let frame = player.currentTime()
+        if abs(soundPlayer.currentTime().seconds - frame.seconds) > Self.soundDrift {
+            soundPlayer.seek(to: frame, toleranceBefore: .zero, toleranceAfter: .zero) { _ in }
+        }
+        if soundPlayer.rate == 0 { soundPlayer.play() }
+    }
+
+    /// Stops the clip's sound and puts the clip back in step with the track.
+    private func endClipSound() {
+        clipSound = false
+        clipPaused = false
+        if let soundWatch { player?.removeTimeObserver(soundWatch) }
+        soundWatch = nil
+        pictureWatch = nil
+        soundPlayer?.pause()
+        soundPlayer = nil
+        inStep = true
     }
 
     /// Puts a YouTube video back in step with the track when it has drifted.
@@ -247,12 +397,15 @@ final class VideoStage {
         observers = []
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         endObserver = nil
+        if clipSound { endClipSound() }
         player?.pause()
         player?.replaceCurrentItem(with: nil)
         player = nil
         shown = false
         size = .zero
         inStep = false
+        clipSound = false
+        clipSoundLoading = false
         setPlace(nil)
     }
 
@@ -300,13 +453,26 @@ final class VideoStage {
                 }
             }
         )
+        observeEnd(of: item, player: newPlayer)
+    }
+
+    /// A video loops at its end; the clip with its sound ends there instead, and the next track comes.
+    private func observeEnd(of item: AVPlayerItem, player: AVPlayer) {
+        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         endObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime,
             object: item,
             queue: .main
-        ) { [weak newPlayer] _ in
-            newPlayer?.seek(to: .zero)
-            newPlayer?.play()
+        ) { [weak self, weak player] _ in
+            MainActor.assumeIsolated {
+                if let self, self.clipSound {
+                    self.endClipSound()
+                    self.onClipEnd()
+                } else {
+                    player?.seek(to: .zero)
+                    player?.play()
+                }
+            }
         }
     }
 }

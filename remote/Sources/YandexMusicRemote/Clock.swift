@@ -151,7 +151,9 @@ struct WeatherView: View {
         // As tall as the clock's block, which the text overflows, centered, so the two line up.
         .frame(height: 64)
         .padding(.leading, 0.3 * size)
-        .help(Self.details(weather))
+        .contentShape(Rectangle())
+        .onTapGesture { model.askIqairKey() }
+        .help(Self.details(weather) + "\nClick to set the IQAir key for the AQI.")
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Self.details(weather))
     }
@@ -180,7 +182,7 @@ struct WeatherView: View {
         }
     }
 
-    /// "Москва: Ясно, +1°, feels like −2°. Air: AQI 42 (Open-Meteo)", in Yandex's words for the sky.
+    /// "Москва: Ясно, +1°, feels like −2°. Air: AQI 42 (Moscow)", in Yandex's words for the sky.
     static func details(_ weather: WeatherInfo) -> String {
         var text = weather.place.isEmpty ? "" : "\(weather.place): "
         text += "\(weather.description), \(degrees(weather.temperature))"

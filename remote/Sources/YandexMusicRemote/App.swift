@@ -17,6 +17,11 @@ struct RemoteApp: App {
     /// as the system remembers it from the last launch.
     var body: some Scene {
         Settings { EmptyView() }
+            .commands {
+                CommandGroup(after: .appSettings) {
+                    Button("Set IQAir Key…") { delegate.model.askIqairKey() }
+                }
+            }
     }
 }
 
@@ -86,7 +91,10 @@ struct WindowContent: View {
             }
             .onAppear {
                 videos.onPlace = { model.videoPlace = $0 }
-                videos.position = { model.position(at: Date()) }
+                videos.position = { model.trackPosition(at: Date()) }
+                videos.onClipSound = { on, at in model.clipSound(on, at: at) }
+                videos.onClipEnd = { model.nextTrack() }
+                model.videos = videos
             }
     }
 

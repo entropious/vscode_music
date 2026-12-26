@@ -3,9 +3,9 @@ import type { Logger } from './core';
 /**
  * The weather and the air by the fullscreen remote's clock, from the same sources as the author's
  * watch app: the current conditions from yandex.ru/pogoda, the air quality (US AQI) from IQAir's
- * nearest station when the user gave an IQAir key, or else from Open-Meteo's model, which needs none.
- * Without a place set, Yandex finds the place by the computer's IP address and gives its coordinates,
- * which the air is then looked up by.
+ * nearest station when the user gave an IQAir key; without one no AQI is shown. Without a place
+ * set, Yandex finds the place by the computer's IP address and gives its coordinates, which the
+ * air is then looked up by.
  */
 export interface Weather {
   /** "Москва", as Yandex names the place. */
@@ -19,7 +19,7 @@ export interface Weather {
   night: boolean;
   /** US AQI, when the air was found. */
   aqi?: number;
-  /** Where the AQI comes from: the IQAir station's city, or "Open-Meteo". */
+  /** Where the AQI comes from: the IQAir station's city. */
   airSource?: string;
   /** When the conditions were fetched, epoch milliseconds. */
   updatedAt: number;
@@ -31,7 +31,7 @@ export interface WeatherOptions {
   enabled: boolean;
   /** "55.75,37.62"; empty for the place Yandex finds by the IP address. */
   location?: string;
-  /** IQAir (AirVisual) API key; without it the AQI comes from Open-Meteo. */
+  /** IQAir (AirVisual) API key; without it there is no AQI. */
   iqairKey?: string;
 }
 
@@ -248,17 +248,6 @@ export async function iqAir(key: string, place?: { lat: number; lon: number }): 
   return { aqi, source: String(body.data.city ?? 'IQAir') };
 }
 
-/** US AQI at the place from Open-Meteo's air quality model, which needs no key. */
-export async function openMeteoAir(place: { lat: number; lon: number }): Promise<{ aqi: number; source: string }> {
-  const q = new URLSearchParams({ latitude: String(place.lat), longitude: String(place.lon), current: 'us_aqi' });
-  const body = JSON.parse(await get(`https://air-quality-api.open-meteo.com/v1/air-quality?${q}`, { Accept: 'application/json' }));
-  const aqi = body?.current?.us_aqi;
-  if (typeof aqi !== 'number') {
-    throw new Error('Open-Meteo gave no AQI');
-  }
-  return { aqi: Math.round(aqi), source: 'Open-Meteo' };
-}
-
 /** How often the conditions are fetched while a remote shows them; the air changes slower. */
 const WEATHER_EVERY_MS = 15 * 60 * 1000;
 const AIR_EVERY_MS = 30 * 60 * 1000;
@@ -351,27 +340,21 @@ export class WeatherWatch {
     }
   }
 
-  /** The AQI at the place, fetched again every half hour, or when the place or the source changes. */
+  /** The AQI at the place from IQAir, fetched again every half hour, or when the place changes. */
   private async airAt(place: { lat: number; lon: number } | undefined, key: string | undefined): Promise<{ aqi: number; source: string } | undefined> {
-    const where = `${place ? `${place.lat.toFixed(2)},${place.lon.toFixed(2)}` : 'ip'}|${key ? 'iqair' : 'open-meteo'}`;
+    if (!key) {
+      return undefined;
+    }
+    const where = place ? `${place.lat.toFixed(2)},${place.lon.toFixed(2)}` : 'ip';
     if (this.air && this.air.where === where && Date.now() - this.air.at < AIR_EVERY_MS) {
       return this.air;
     }
-    const sources: (() => Promise<{ aqi: number; source: string }>)[] = [];
-    if (key) {
-      sources.push(() => iqAir(key, place));
-    }
-    if (place) {
-      sources.push(() => openMeteoAir(place));
-    }
-    for (const source of sources) {
-      try {
-        const found = await source();
-        this.air = { ...found, at: Date.now(), where };
-        return this.air;
-      } catch (e) {
-        this.log.debug(`weather: air: ${e instanceof Error ? e.message : String(e)}`);
-      }
+    try {
+      const found = await iqAir(key, place);
+      this.air = { ...found, at: Date.now(), where };
+      return this.air;
+    } catch (e) {
+      this.log.debug(`weather: air: ${e instanceof Error ? e.message : String(e)}`);
     }
     // A stale reading of the same place beats none.
     return this.air?.where === where ? this.air : undefined;

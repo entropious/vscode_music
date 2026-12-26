@@ -636,7 +636,7 @@ struct TransportButtons: View {
                 action: model.previous
             )
             Button(action: model.playPause) {
-                GlyphView(glyph: model.status.playing ? .pause : .play)
+                GlyphView(glyph: model.showsPlaying ? .pause : .play)
                     .frame(
                         width: play * (model.status.playing ? 0.38 : 0.4),
                         height: play * (model.status.playing ? 0.38 : 0.4)
